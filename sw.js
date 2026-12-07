@@ -1,6 +1,6 @@
 // FitOne service worker: precache the app shell, then stale-while-revalidate (works fully offline).
 // Bump VERSION when you deploy changes so installed copies refresh.
-const VERSION = 'fitone-v2.0.0';
+const VERSION = 'fitone-v3.0.0';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/program.js', 'js/share.js', 'js/engine.js', 'js/library.js', 'js/csv.js', 'js/store.js',

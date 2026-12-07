@@ -1,6 +1,6 @@
 // FitOne engine: workout generation, progressive overload, time + calorie estimates.
 // Pure functions (no DOM / storage) so they can be unit-tested in node.
-import { EXERCISES, BY_ID, GROUP_MUSCLES, exInfo } from './library.js';
+import { EXERCISES, BY_ID, GROUP_MUSCLES, exInfo, ZONES, ZONE_WALK_ORDER, zoneOf, zoneName } from './library.js';
 
 export const DEFAULT_SETTINGS = {
   bodyWeightLb: 208, goalLowLb: 198, goalHighLb: 200, age: 29, heightIn: 68,
@@ -47,8 +47,10 @@ function median(a) { const s = [...a].sort((x, y) => x - y); const n = s.length;
 
 // ---------------------------------------------------------------- time estimate
 export const SEC_PER_REP = 3.5, SET_SETUP = 6, TRANSITION = 40, WALK_TRANSITION = 20;
-// Program days run supersets with plates/DBs to change: slower reps, longer setup, plus a warm-up/changeover allowance.
-export const PROGRAM_TIMING = { secPerRep: 4, setup: 15, transition: 60, overhead: 600 };
+// Program days run supersets with plates/DBs to change: slightly slower reps and longer setup.
+// The old 10-min overhead is gone — every session now has a real 7:00 warm-up walk and 3:00 cool-down walk.
+export const PROGRAM_TIMING = { secPerRep: 4, setup: 15, transition: 60, overhead: 0 };
+export const WARMUP_SEC = 7 * 60, COOLDOWN_SEC = 3 * 60;
 const STD_TIMING = { secPerRep: SEC_PER_REP, setup: SET_SETUP, transition: TRANSITION, overhead: 0 };
 const YD_PER_SEC = 1.2, SEC_PER_PUSH = 25;
 
@@ -143,6 +145,7 @@ export function buildIndex(workouts) {
   const ws = [...workouts].sort((a, b) => new Date(a.date) - new Date(b.date));
   for (const w of ws) {
     for (const e of w.exercises) {
+      if (e.phase === 'warmup' || e.phase === 'cooldown') continue;
       const sets = workingSets(e);
       if (!sets.length) continue;
       const weights = sets.map(s => s.weight || 0);
@@ -537,8 +540,14 @@ export function generateWorkout({ workouts, settings, now = new Date(), seed = 0
 
   const exercises = chosen.map(id => buildExercise(id, idx, st, now));
   const plan = { emphasis: emph, exercises, seed };
-  if (st.walkEnabled) exercises.push(buildExercise('walk_treadmill', idx, st, now));
+  if (st.walkEnabled) {
+    const w = buildExercise('walk_treadmill', idx, st, now);
+    w.zone = 'upstairs'; w.zoneName = 'Upstairs';
+    exercises.push(w);
+  }
+  plan.exercises = arrangeByZone(wrapWithWalks(plan.exercises, st));
   fitToTime(plan, st, idx, now, ctx);
+  plan.exercises = arrangeByZone(plan.exercises); // re-pair if fitToTime dropped a partner
   plan.estSeconds = estimateSeconds(plan.exercises, st);
   return plan;
 }
@@ -547,7 +556,8 @@ export function buildExercise(id, idx, settings, now) {
   const info = BY_ID[id];
   const p = nextPrescription(id, idx, settings, now);
   const h = idx[id]; const lastWeight = h && h.length ? h[h.length - 1].weight : null;
-  return { exId: id, name: info.name, kind: info.kind, rest: info.rest, note: p.note, last: p.last, lastWeight, sets: p.sets, role: info.role };
+  const zone = info.zone && info.zone !== 'any' ? info.zone : 'any';
+  return { exId: id, name: info.name, kind: info.kind, rest: info.rest, note: p.note, last: p.last, lastWeight, sets: p.sets, role: info.role, zone, zoneName: zoneName(zone) };
 }
 
 function fitToTime(plan, st, idx, now, ctx) {
@@ -565,7 +575,7 @@ function fitToTime(plan, st, idx, now, ctx) {
     const dropIdx = ex.map((e, i) => [e, i]).filter(([e]) => isAcc(e) && BY_ID[e.exId].group !== 'core').map(([, i]) => i).pop();
     if (dropIdx !== undefined) { ex.splice(dropIdx, 1); continue; }
     // 3) trim treadmill walk toward 5 min (last resort: the walk is meant to progress)
-    const w = ex.find(e => e.kind === 'walk');
+    const w = ex.find(e => e.kind === 'walk' && !e.phase);
     if (w && w.sets[0].duration > 330) { w.sets[0].duration -= 30; w.sets[0].target.duration = w.sets[0].duration; continue; }
     // 4) compounds 3 -> 2 sets from the end
     const c = [...ex].reverse().find(e => BY_ID[e.exId].main && e.sets.length > 2);
@@ -583,7 +593,7 @@ function fitToTime(plan, st, idx, now, ctx) {
     if (c) { c.sets.push(structuredClone(c.sets[c.sets.length - 1])); continue; }
     const t = ex.find(e => BY_ID[e.exId].kind === 'timed' && e.sets.length < 3);
     if (t) { t.sets.push(structuredClone(t.sets[0])); continue; }
-    const w = ex.find(e => e.kind === 'walk');
+    const w = ex.find(e => e.kind === 'walk' && !e.phase);
     if (w && w.sets[0].duration < 720) { w.sets[0].duration += 60; w.sets[0].target.duration = w.sets[0].duration; continue; }
     break;
   }
@@ -602,8 +612,89 @@ export function swapCandidates(plan, exIndex, { workouts, settings, now = new Da
   for (const r of roles) pool = pool.concat(POOLS[r] || []);
   if (info.group !== 'cardio') for (const e of EXERCISES) if (e.gen && e.group === info.group && !pool.includes(e.id) && e.kind !== 'walk') pool.push(e.id);
   pool = pool.filter(id => !used.includes(id));
-  return pool.map(id => ({ id, s: scoreCandidate(id, ctx) + (BY_ID[id].role === info.role ? 2 : 0) })).sort((a, b) => b.s - a.s).map(x => x.id);
+  const curZone = cur.zone || zoneOf(cur.exId);
+  const inSuperset = !!cur.superset;
+  const ranked = pool.map(id => {
+    let s = scoreCandidate(id, ctx) + (BY_ID[id].role === info.role ? 2 : 0);
+    const z = zoneOf(id);
+    if (z === curZone) s += 3;
+    else if (inSuperset && z !== 'any') s -= 8; // keep a superset in one zone
+    return { id, s };
+  }).sort((a, b) => b.s - a.s);
+  const same = ranked.filter(x => zoneOf(x.id) === curZone || zoneOf(x.id) === 'any');
+  return (inSuperset && same.length ? same : ranked).map(x => x.id);
 }
+
+
+/** Fixed 7:00 warm-up / 3:00 cool-down treadmill walks. They do not progress and are excluded from history. */
+export function fixedWalk(phase, settings = {}) {
+  const duration = phase === 'warmup' ? WARMUP_SEC : COOLDOWN_SEC;
+  const speed = settings.walkSpeed || 3.0;
+  const incline = 2; // easy, fixed — not the progressing training walk
+  return {
+    exId: 'walk_treadmill', name: phase === 'warmup' ? 'Warm-up Walk' : 'Cool-down Walk',
+    kind: 'walk', phase, zone: 'upstairs', zoneName: 'Upstairs', rest: 0, note: phase, last: null, lastWeight: 0, role: 'walk',
+    sets: [{ duration, incline, speed, done: false, target: { duration, incline } }],
+  };
+}
+export function wrapWithWalks(exercises, settings = {}) {
+  const already = exercises.some(e => e.phase === 'warmup') && exercises.some(e => e.phase === 'cooldown');
+  if (already) return exercises;
+  return [fixedWalk('warmup', settings), ...exercises, fixedWalk('cooldown', settings)];
+}
+
+/**
+ * Order a plan so it walks zone-to-zone with no backtracking: warm-up (upstairs) → floor left-to-right
+ * then the side room → any remaining upstairs work (sled, training walk) → cool-down.
+ * Same-zone lifts are paired into supersets; a leftover exercise is straight sets.
+ * Bodyweight core (`zone === 'any'`) attaches to a floor zone that needs a partner.
+ */
+export function arrangeByZone(exercises) {
+  const warmup = [], cooldown = [], upstairs = [], floor = [], core = [];
+  for (const e of exercises) {
+    const z = e.zone || zoneOf(e.exId);
+    e.zone = z; e.zoneName = zoneName(z === 'any' ? 'side' : z);
+    if (e.phase === 'warmup') warmup.push(e);
+    else if (e.phase === 'cooldown') cooldown.push(e);
+    else if (z === 'upstairs') upstairs.push(e);
+    else if (z === 'any') core.push(e);
+    else floor.push(e);
+  }
+  const count = {};
+  for (const e of floor) count[e.zone] = (count[e.zone] || 0) + 1;
+  for (const c of core) {
+    let host = ZONE_WALK_ORDER.find(z => count[z] && count[z] % 2 === 1);
+    if (!host) host = [...ZONE_WALK_ORDER].reverse().find(z => count[z]) || 'side';
+    c.zone = host; c.zoneName = zoneName(host);
+    floor.push(c); count[host] = (count[host] || 0) + 1;
+  }
+  const letters = 'ABCDEFGHJKLM';
+  const ordered = [];
+  let n = 0;
+  for (const z of ZONE_WALK_ORDER) {
+    const items = floor.filter(e => e.zone === z);
+    // pair in listed order (already the generator's slot order within the zone)
+    for (let i = 0; i < items.length; ) {
+      const id = letters[n++] || String(n);
+      if (i + 1 < items.length) {
+        for (const [j, ex] of [items[i], items[i + 1]].entries()) {
+          ex.block = id; ex.superset = true; ex.blockRest = 75; ex.label = id + (j + 1);
+          ordered.push(ex);
+        }
+        i += 2;
+      } else {
+        const ex = items[i];
+        ex.block = id; ex.superset = false; ex.blockRest = ex.rest; ex.label = id;
+        ordered.push(ex);
+        i += 1;
+      }
+    }
+  }
+  for (const ex of upstairs) { ex.zone = 'upstairs'; ex.zoneName = 'Upstairs'; }
+  return [...warmup, ...ordered, ...upstairs, ...cooldown];
+}
+
+export { ZONES, ZONE_WALK_ORDER, zoneOf, zoneName };
 
 export function summarizeWorkoutStats(workouts) {
   const out = { count: workouts.length, sets: 0, volume: 0 };

@@ -16,7 +16,7 @@ const DB = 'dumbbell', BB = 'barbell', CB = 'cable', MC = 'machine', BW = 'bodyw
 function ex(id, name, o) {
   return Object.assign({
     id, name, aliases: [], kind: 'reps', range: [8, 12], sets: 3, inc: 5, start: 20,
-    rest: 60, main: false, gen: true, muscles: [], secondary: [], equip: DB, role: 'accessory', group: 'push',
+    rest: 60, main: false, gen: true, muscles: [], secondary: [], equip: DB, role: 'accessory', group: 'push', zone: 'dumbbells',
   }, o);
 }
 
@@ -92,6 +92,58 @@ export const EXERCISES = [
   ex('superman', 'Superman', { aliases: ['superman'], equip: BW, kind: 'bw', gen: false, role: 'core', group: 'core', muscles: ['back'], range: [10, 15], start: 0 }),
 ];
 
+
+// Gym zones at Jake's FitOne: main floor left-to-right, then the side room, then upstairs.
+export const ZONES = {
+  racks:     { id: 'racks',     name: 'Racks' },
+  machines:  { id: 'machines',  name: 'Machines' },
+  cables:    { id: 'cables',    name: 'Cables' },
+  dumbbells: { id: 'dumbbells', name: 'Dumbbells' },
+  side:      { id: 'side',      name: 'Side room' },
+  upstairs:  { id: 'upstairs',  name: 'Upstairs' },
+  any:       { id: 'any',       name: 'Floor' },   // bodyweight core: attach to the lift it is paired with
+};
+/** Floor path after coming downstairs from the warm-up: left to right, then the side room. Upstairs is only at the start/end. */
+export const ZONE_WALK_ORDER = ['racks', 'machines', 'cables', 'dumbbells', 'side'];
+
+const ZONE_OF = {
+  // Zone 1 Racks: pull-up bars, barbell bench, squat racks (deadlift / trap bar too)
+  pull_up: 'racks', bb_bench: 'racks', bb_incline: 'racks', back_squat: 'racks',
+  deadlift: 'racks', trap_bar_deadlift: 'racks', bb_row: 'racks', bb_curl: 'racks', pushup: 'racks',
+  // Zone 2 Machines
+  leg_press: 'machines', machine_leg_press: 'machines', leg_extension: 'machines',
+  seated_leg_curl: 'machines', lying_leg_curl: 'machines', calf_press: 'machines',
+  machine_fly: 'machines', machine_shoulder_press: 'machines', machine_row: 'machines',
+  machine_tricep_ext: 'machines', assisted_pull_up: 'machines', back_extension: 'machines',
+  // Zone 3 Cables
+  cable_row: 'cables', lat_pulldown: 'cables', close_pulldown: 'cables',
+  tricep_pushdown: 'cables', cable_lateral_raise: 'cables', cable_crunch: 'cables',
+  // Zone 4 Dumbbells + benches (dips station and farmer-carry start here)
+  db_bench: 'dumbbells', db_incline: 'dumbbells', db_row: 'dumbbells', db_shoulder_press: 'dumbbells',
+  db_rdl: 'dumbbells', db_squat: 'dumbbells', db_lunge: 'dumbbells', dip: 'dumbbells',
+  farmer_carry: 'dumbbells', db_fly: 'dumbbells', db_curl: 'dumbbells', hammer_curl: 'dumbbells',
+  db_lateral_raise: 'dumbbells', db_front_raise: 'dumbbells', db_rear_fly: 'dumbbells',
+  skullcrusher: 'dumbbells', russian_twist: 'dumbbells',
+  // Side room: kettlebells / goblet squat, open floor
+  goblet_squat: 'side', walking_lunge: 'side', wall_sit: 'side',
+  box_jump: 'side', jumping_jack: 'side', high_knee: 'side',
+  // Upstairs: treadmills, bike, sled
+  walk_treadmill: 'upstairs', run_treadmill: 'upstairs', cycling: 'upstairs', sled_push: 'upstairs',
+  // Bodyweight core can attach to any zone
+  plank: 'any', side_plank: 'any', crunches: 'any', bicycle_crunch: 'any', superman: 'any',
+};
+
+for (const e of EXERCISES) {
+  if (!ZONE_OF[e.id]) throw new Error('missing zone for ' + e.id);
+  e.zone = ZONE_OF[e.id];
+}
+
+export function zoneOf(id) {
+  if (BY_ID[id]) return BY_ID[id].zone;
+  return ZONE_OF[id] || 'dumbbells';
+}
+export function zoneName(z) { return (ZONES[z] || {}).name || z; }
+
 export const BY_ID = Object.fromEntries(EXERCISES.map(e => [e.id, e]));
 
 export function normName(s) {
@@ -119,5 +171,5 @@ export function mapExerciseName(name) {
 /** Exercise descriptor for either a library id or a custom (unknown) id stored in history. */
 export function exInfo(id, fallbackName) {
   if (BY_ID[id]) return BY_ID[id];
-  return { id, name: fallbackName || id.replace(/^custom:/, '').replace(/_/g, ' '), custom: true, kind: 'reps', range: [8, 12], sets: 3, inc: 5, start: 20, rest: 60, gen: false, muscles: [], group: 'other', equip: 'other', role: 'custom', aliases: [] };
+  return { id, name: fallbackName || id.replace(/^custom:/, '').replace(/_/g, ' '), custom: true, kind: 'reps', range: [8, 12], sets: 3, inc: 5, start: 20, rest: 60, gen: false, muscles: [], group: 'other', equip: 'other', role: 'custom', aliases: [], zone: 'dumbbells' };
 }

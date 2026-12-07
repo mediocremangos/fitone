@@ -1,4 +1,4 @@
-import { EXERCISES, BY_ID, exInfo } from './library.js';
+import { EXERCISES, BY_ID, exInfo, zoneName } from './library.js';
 import {
   DEFAULT_SETTINGS, generateWorkout, buildExercise, buildIndex, swapCandidates, estimateSeconds, workoutCalories,
   weeklyCounts, summarizeWorkoutStats, localDayKey, fmtDur, parseDur, fmtNum, DAY, nextPrescription, findPRs, SLED_SETTINGS,
@@ -105,11 +105,23 @@ function beep(n = 1) {
 }
 async function keepAwake(on) {
   try {
-    if (on && 'wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen');
-    else if (wakeLock) { await wakeLock.release(); wakeLock = null; }
+    if (on) {
+      if (!('wakeLock' in navigator)) return;
+      const lock = await navigator.wakeLock.request('screen');
+      wakeLock = lock;
+      lock.addEventListener('release', () => {
+        if (wakeLock === lock) wakeLock = null;
+        if (S.active && document.visibilityState === 'visible') keepAwake(true);
+      });
+    } else if (wakeLock) {
+      const l = wakeLock; wakeLock = null; // clear first so the release handler does not re-acquire
+      await l.release();
+    }
   } catch (e) { }
 }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (S.active) keepAwake(true); tick(); } });
+function onVisible() { if (document.visibilityState === 'visible' && S.active) keepAwake(true); tick(); }
+document.addEventListener('visibilitychange', onVisible);
+window.addEventListener('pageshow', () => { if (S.active) keepAwake(true); });
 
 // ------------------------------------------------------------------ toast / sheet
 let toastT;
@@ -171,11 +183,17 @@ function previewRow(ex, e, canSwap) {
   return `<div class="pv">${lbl(ex.label)}<div class="n"><b>${esc(ex.name)}</b><span class="sub">${esc(equipLabel(ex.exId))}${ex.last ? ' · last ' + esc(ex.last) : ''}</span></div>
     <div class="rx">${esc(rx(ex))}<br>${badge(ex)}</div>${canSwap ? `<button class="ico" data-act="swap" data-e="${e}" aria-label="Swap exercise">⇄</button>` : ''}</div>`;
 }
+function zoneLabel(ex) { return ex.zoneName || zoneName(ex.zone) || ''; }
 function previewHtml(plan, canSwap) {
-  return `<div class="card" id="preview">` + groupsOf(plan.exercises).map(g => {
+  const groups = groupsOf(plan.exercises);
+  let html = '<div class="card" id="preview">', lastZone = null;
+  for (const g of groups) {
+    const z = zoneLabel(g.items[0].ex);
+    if (z && z !== lastZone) { html += `<div class="zhead" data-zone="${esc(g.items[0].ex.zone || '')}">${esc(z)}</div>`; lastZone = z; }
     const rows = g.items.map(it => previewRow(it.ex, it.e, canSwap)).join('');
-    return g.items.length > 1 ? `<div class="sgroup"><div class="sub sghead">Superset ${esc(g.block)} · alternate ${g.items.map(i => i.ex.label).join(' ↔ ')} · 3 rounds · rest ~${g.items[0].ex.blockRest}s</div>${rows}</div>` : rows;
-  }).join('') + `</div>`;
+    html += g.items.length > 1 ? `<div class="sgroup"><div class="sub sghead">Superset ${esc(g.block)} · alternate ${g.items.map(i => i.ex.label).join(' ↔ ')} · ${g.items[0].ex.sets.length} rounds · rest ~${g.items[0].ex.blockRest}s</div>${rows}</div>` : rows;
+  }
+  return html + '</div>';
 }
 
 function viewHome() {
@@ -233,7 +251,10 @@ function viewWorkout() {
   const nk = nextUndone(A);
   let h = `<div class="whead"><div class="row spread"><div><div class="sub">${esc(A.title || EMPH[A.emphasis] || 'Full body')} · ~${est} min plan</div><div class="clock" id="clock">0:00</div></div>
     <button class="btn-primary" data-act="end" id="endBtn">End Workout</button></div><div class="prog"><i id="progbar" style="width:${total ? done / total * 100 : 0}%"></i></div><div class="sub" style="margin-top:4px" id="progtxt">${done} of ${total} sets done</div></div>`;
+  let lastZone = null;
   for (const g of groupsOf(A.exercises)) {
+    const z = zoneLabel(g.items[0].ex);
+    if (z && z !== lastZone) { h += `<div class="zhead" data-zone="${esc(g.items[0].ex.zone || '')}">${esc(z)}</div>`; lastZone = z; }
     if (g.items.length > 1) {
       const rounds = Math.max(...g.items.map(i => i.ex.sets.length));
       h += `<div class="card ex ss" data-block="${esc(g.block)}"><div class="row spread"><div><span class="lbl big">${esc(g.block)}</span> <b>Superset ${esc(g.block)}</b><div class="meta">alternate ${g.items.map(i => i.ex.label).join(' ↔ ')} · rest ${g.items[0].ex.blockRest}s after each round</div></div></div>`;
@@ -259,10 +280,10 @@ function nextTimeRows(w) {
   let exs;
   if (w.program) {
     const p = buildProgramDay(w.program.day, { workouts: S.workouts, settings: S.settings, now: new Date(now().getTime() + 3 * DAY), prefs: S.programPrefs || {} });
-    exs = p.exercises;
+    exs = p.exercises.filter(e => !e.phase);
   } else {
     const idxNow = buildIndex(S.workouts);
-    exs = w.exercises.filter(e => BY_ID[e.exId] && BY_ID[e.exId].kind !== 'walk').map(e => {
+    exs = w.exercises.filter(e => !e.phase && BY_ID[e.exId] && BY_ID[e.exId].kind !== 'walk').map(e => {
       const p = nextPrescription(e.exId, idxNow, S.settings, new Date(now().getTime() + 2 * DAY));
       return { exId: e.exId, name: e.name, sets: p.sets, note: p.note, lastWeight: idxNow[e.exId].at(-1).weight };
     });
@@ -362,6 +383,17 @@ function viewSettings() {
 }
 
 // ------------------------------------------------------------------ render
+function revealNext() {
+  if (ui.tab !== 'workout') return;
+  const n = document.querySelector('.set.next');
+  if (!n) return;
+  const bar = $('#timerbar');
+  const barH = (bar && !bar.classList.contains('hidden')) ? 150 : 80;
+  const head = document.querySelector('.whead');
+  const top = head ? head.getBoundingClientRect().bottom + 8 : 80;
+  const r = n.getBoundingClientRect();
+  if (r.top < top || r.bottom > window.innerHeight - barH) n.scrollIntoView({ block: 'center', behavior: 'instant' });
+}
 function render(keepScroll = true) {
   const y = window.scrollY;
   const views = { home: viewHome, workout: viewWorkout, summary: viewSummary, history: viewHistory, settings: viewSettings };
@@ -371,6 +403,7 @@ function render(keepScroll = true) {
   $('#tabs').classList.toggle('hidden', ui.tab === 'summary');
   if (keepScroll) window.scrollTo(0, y);
   tick();
+  if (ui.tab === 'workout') requestAnimationFrame(revealNext);
 }
 
 // ------------------------------------------------------------------ timers
@@ -421,7 +454,12 @@ function startRest(e, s) {
     }
     return;
   }
-  if (info.kind === 'walk' || info.kind === 'cardio') { A.timer = null; return; }
+  if (info.kind === 'walk' || info.kind === 'cardio') {
+    const nextEx = A.exercises.slice(e + 1).find(x => x.sets.some(y => !y.done));
+    if (nextEx && ex.phase !== 'cooldown') mk(40, `Next: ${nextEx.label ? nextEx.label + ' ' : ''}${nextEx.name}`);
+    else A.timer = null;
+    return;
+  }
   const last = s >= ex.sets.length - 1;
   const secs = last ? 40 : Math.round((ex.blockRest ?? ex.rest ?? info.rest) * scale);
   const nextEx = last ? A.exercises.slice(e + 1).find(x => x.sets.some(y => !y.done)) : null;
@@ -454,7 +492,7 @@ function endWorkout(force) {
   }
   closeSheet();
   const durationSec = Math.max(1, Math.round((Date.now() - A.startedAt) / 1000));
-  const exercises = A.exercises.map(e => ({ exId: e.exId, name: e.name, label: e.label, block: e.block, sets: e.sets.filter(s => s.done).map(s => ({ ...s })) })).filter(e => e.sets.length);
+  const exercises = A.exercises.map(e => ({ exId: e.exId, name: e.name, label: e.label, block: e.block, phase: e.phase, zone: e.zone, zoneName: e.zoneName, sets: e.sets.filter(s => s.done).map(s => ({ ...s })) })).filter(e => e.sets.length);
   const w = { id: A.id, date: A.date, endedAt: new Date().toISOString(), source: 'app', emphasis: A.emphasis, program: A.program, durationSec, exercises };
   if (!w.program) delete w.program;
   w.calories = workoutCalories(w, S.settings);
@@ -631,5 +669,5 @@ async function boot() {
   render(false);
   if (!S.seeded && S.workouts.length === 0 && !ui.seedTried) { ui.seedTried = true; const n = await loadSeed(false); render(); }
 }
-window.__fitone = { get state() { return S; }, ui, render, ACTIONS, now, shareWorkout, logWeight };
+window.__fitone = { get state() { return S; }, ui, render, ACTIONS, now, shareWorkout, logWeight, get wakeLock() { return wakeLock; }, keepAwake };
 boot();

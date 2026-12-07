@@ -1,8 +1,9 @@
 // "Program mode": Arnold's 3-day full-body rotation (A -> B -> C -> A ...) + optional Day 4 cardio.
 // Weights in lb (dumbbells per hand). Program weights are used exactly as given until Jake has logged that
 // exercise in this app; after that the program progression rule takes over (all sets hit target -> +5 lb).
-import { BY_ID } from './library.js';
-import { buildIndex, topRulePrescription, maxRepsPrescription, programTimedPrescription, sledPrescription, cardioPrescription, estimateSeconds, nextPrescription } from './engine.js';
+
+import { buildIndex, topRulePrescription, maxRepsPrescription, programTimedPrescription, sledPrescription, cardioPrescription, estimateSeconds, nextPrescription, wrapWithWalks } from './engine.js';
+import { BY_ID, zoneOf, zoneName } from './library.js';
 
 export const DAYS = ['A', 'B', 'C'];
 export const ROUND_REST = 75; // seconds; program says 60-90 s per round
@@ -14,41 +15,49 @@ export const PROGRAM = {
   days: {
     A: {
       title: 'Day A', focus: 'Deadlift · Press · Carry',
+      // Floor path after the upstairs warm-up: Racks → Cables → Dumbbells, then back upstairs.
       blocks: [
-        { id: 'A', rest: ROUND_REST, items: [
+        { id: 'A', zone: 'racks', rest: ROUND_REST, items: [
           { key: 'deadlift', options: [dl('trap_bar_deadlift', 'Trap bar'), dl('deadlift', 'Barbell')] },
           { ex: 'plank', sets: 3, duration: 45, step: 5, cap: 120 }] },
-        { id: 'B', rest: ROUND_REST, items: [
-          { ex: 'db_bench', sets: 3, reps: 8, weight: 45 },
+        { id: 'B', zone: 'cables', rest: 90, items: [
           { ex: 'cable_row', sets: 3, reps: 10, weight: 120 }] },
-        { id: 'C', rest: 60, items: [{ ex: 'farmer_carry', sets: 3, distance: 40, weight: 50 }] },
+        { id: 'C', zone: 'dumbbells', rest: 90, items: [
+          { ex: 'db_bench', sets: 3, reps: 8, weight: 45 }] },
+        { id: 'D', zone: 'dumbbells', rest: 60, items: [
+          { ex: 'farmer_carry', sets: 3, distance: 40, weight: 50 }] },
       ],
     },
     B: {
       title: 'Day B', focus: 'Squat · Pull · Hinge · Ski-prep finisher',
+      // Cables → Dumbbells → Side room (goblet + finisher stay together so we visit the side room once), then upstairs.
       blocks: [
-        { id: 'A', rest: 75, items: [{ ex: 'goblet_squat', sets: 3, reps: 10, weight: 50, cap: { weight: 60, repsMax: 15 } }] },
-        { id: 'B', rest: ROUND_REST, items: [
-          { ex: 'db_shoulder_press', sets: 3, reps: 8, weight: 30 },
+        { id: 'A', zone: 'cables', rest: 90, items: [
           { ex: 'lat_pulldown', sets: 3, reps: 10, weight: 120 }] },
-        { id: 'C', rest: ROUND_REST, items: [
+        { id: 'B', zone: 'dumbbells', rest: 90, items: [
+          { ex: 'db_shoulder_press', sets: 3, reps: 8, weight: 30 }] },
+        { id: 'C', zone: 'dumbbells', rest: ROUND_REST, items: [
           { ex: 'db_rdl', sets: 3, reps: 10, weight: 50 },
           { ex: 'dip', sets: 3, reps: 12, max: true }] },
-        { id: 'D', rest: 45, items: [{ key: 'finisher', options: [
+        { id: 'D', zone: 'side', rest: 75, items: [
+          { ex: 'goblet_squat', sets: 3, reps: 10, weight: 50, cap: { weight: 60, repsMax: 15 } }] },
+        { id: 'E', zone: 'side', rest: 45, items: [{ key: 'finisher', options: [
           { ex: 'walking_lunge', label: 'Walking lunges', sets: 2, reps: 20, weight: 0 },
           { ex: 'wall_sit', label: 'Wall sit', sets: 2, duration: 45, step: 5, cap: 60 }] }] },
       ],
     },
     C: {
       title: 'Day C', focus: 'Legs · Row · Bench · Sled',
+      // Racks → Machines → Dumbbells, then upstairs for the sled (or incline-walk fallback) next to the cool-down.
       blocks: [
-        { id: 'A', rest: ROUND_REST, items: [
+        { id: 'A', zone: 'racks', rest: 120, items: [
+          { ex: 'bb_bench', sets: 3, reps: 8, weight: 105 }] },
+        { id: 'B', zone: 'machines', rest: ROUND_REST, items: [
           { ex: 'leg_press', sets: 3, reps: 10, weight: 225 },
-          { ex: 'db_row', sets: 3, reps: 8, weight: 40 }] },
-        { id: 'B', rest: ROUND_REST, items: [
-          { ex: 'bb_bench', sets: 3, reps: 8, weight: 105 },
           { ex: 'seated_leg_curl', sets: 3, reps: 10, weight: 80 }] },
-        { id: 'C', rest: 60, items: [{ key: 'finisher', options: [
+        { id: 'C', zone: 'dumbbells', rest: 75, items: [
+          { ex: 'db_row', sets: 3, reps: 8, weight: 40 }] },
+        { id: 'D', zone: 'upstairs', rest: 60, items: [{ key: 'finisher', options: [
           { ex: 'sled_push', label: 'Sled push', sets: 4, pushes: 4, setting: 'Medium' },
           { ex: 'walk_treadmill', label: 'Steep incline walk', fixed: { duration: 480, incline: 10, speed: 3.0 } }] }] },
       ],
@@ -116,11 +125,15 @@ export function buildProgramDay(day, { workouts, settings, now = new Date(), pre
       ex.block = block.id; ex.blockRest = block.rest; ex.superset = block.items.length > 1;
       ex.label = block.items.length > 1 ? block.id + (i + 1) : block.id;
       ex.slotKey = key;
+      const partner = block.items.map(it => it.ex || (it.options && it.options[0].ex)).find(id => id && zoneOf(id) !== 'any');
+      const z = block.zone || (zoneOf(spec.ex) === 'any' && partner ? zoneOf(partner) : zoneOf(spec.ex));
+      ex.zone = z; ex.zoneName = zoneName(z);
       exercises.push(ex);
     });
   }
-  const plan = { mode: 'program', day, title: def.title, focus: def.focus, exercises, choices, seed: 0 };
-  plan.estSeconds = estimateSeconds(exercises, settings);
+  const withWalks = wrapWithWalks(exercises, settings);
+  const plan = { mode: 'program', day, title: def.title, focus: def.focus, exercises: withWalks, choices, seed: 0 };
+  plan.estSeconds = estimateSeconds(withWalks, settings);
   return plan;
 }
 
@@ -141,7 +154,8 @@ export function swapInProgram(plan, e, newId, { workouts, settings, now = new Da
     while (ex.sets.length > old.sets.length && ex.sets.length > 1) ex.sets.pop();
     while (ex.sets.length < old.sets.length) { const c = structuredClone(ex.sets[ex.sets.length - 1]); c.done = false; ex.sets.push(c); }
   }
-  Object.assign(ex, { block: old.block, blockRest: old.blockRest, superset: old.superset, label: old.label, slotKey: old.slotKey });
+  const z = zoneOf(newId) === 'any' ? old.zone : zoneOf(newId);
+  Object.assign(ex, { block: old.block, blockRest: old.blockRest, superset: old.superset, label: old.label, slotKey: old.slotKey, zone: z, zoneName: zoneName(z) });
   return ex;
 }
 
