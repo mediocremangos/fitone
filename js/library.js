@@ -1,4 +1,4 @@
-// Exercise library for FitOne. Weights in lbs.
+// Exercise library for FitMax. Weights in lbs.
 // kind: 'reps' (weighted), 'bw' (bodyweight, optional added weight), 'timed' (hold/carry), 'walk' (treadmill), 'cardio' (other, history only)
 // role: slot the generator uses. group: push | pull | legs | core | cardio  (for emphasis + recovery)
 

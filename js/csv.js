@@ -82,7 +82,7 @@ export function parseDate(s) {
 const num = v => { const n = parseFloat(String(v ?? '').trim()); return isNaN(n) ? 0 : n; };
 
 /**
- * Parse Fitbod-style CSV text into FitOne workouts.
+ * Parse Fitbod-style CSV text into FitMax workouts.
  * opts: {bodyWeightLb, defaultUnit: 'kg'|'lb' (for a bare "Weight" column; Fitbod exports kg)}
  */
 export function parseFitbodCSV(text, opts = {}) {

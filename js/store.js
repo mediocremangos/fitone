@@ -1,8 +1,10 @@
 // Local persistence (localStorage) + JSON backup/restore. Works in node tests via an injectable storage.
 import { DEFAULT_SETTINGS } from './engine.js';
 
-const KEY = 'fitone.v1';
-export const BACKUP_FORMAT = 'fitone-backup';
+const KEY = 'fitone.v1'; // keep this key so existing installs keep their data after the FitMax rename
+
+export const BACKUP_FORMAT = 'fitone-backup'; // keep the format id so older backups still restore
+
 
 let storage = (typeof localStorage !== 'undefined') ? localStorage : null;
 export function useStorage(s) { storage = s; }
@@ -39,7 +41,7 @@ export function exportBackup(state) {
 export function parseBackup(text) {
   try {
     const b = JSON.parse(text);
-    if (b.format !== BACKUP_FORMAT || !Array.isArray(b.workouts)) return { ok: false, error: 'Not a FitOne backup file.' };
+    if (b.format !== BACKUP_FORMAT || !Array.isArray(b.workouts)) return { ok: false, error: 'Not a FitMax backup file.' };
     return { ok: true, workouts: b.workouts, settings: b.settings || {}, weightLog: b.weightLog || [], programPrefs: b.programPrefs || {} };
   } catch (e) { return { ok: false, error: 'Could not read file: ' + e.message }; }
 }

@@ -1,10 +1,10 @@
-// FitOne service worker: precache the app shell, then stale-while-revalidate (works fully offline).
+// FitMax service worker: precache the app shell, then stale-while-revalidate (works fully offline).
 // Bump VERSION when you deploy changes so installed copies refresh.
-const VERSION = 'fitone-v3.0.0';
+const VERSION = 'fitmax-v4.0.0';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/program.js', 'js/share.js', 'js/engine.js', 'js/library.js', 'js/csv.js', 'js/store.js',
-  'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png',
+  'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png', 'icons/apple-touch-icon-180.png', 'icons/apple-touch-icon-167.png', 'icons/apple-touch-icon-152.png', 'icons/apple-touch-icon-120.png', 'icons/favicon-32.png', 'icons/favicon-16.png',
   'seed/fitbod-export.csv',
 ];
 self.addEventListener('install', e => {

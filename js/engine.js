@@ -1,4 +1,4 @@
-// FitOne engine: workout generation, progressive overload, time + calorie estimates.
+// FitMax engine: workout generation, progressive overload, time + calorie estimates.
 // Pure functions (no DOM / storage) so they can be unit-tested in node.
 import { EXERCISES, BY_ID, GROUP_MUSCLES, exInfo, ZONES, ZONE_WALK_ORDER, zoneOf, zoneName } from './library.js';
 

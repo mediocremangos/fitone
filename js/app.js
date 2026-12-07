@@ -379,7 +379,7 @@ function viewSettings() {
     <div class="row" style="flex-wrap:wrap;margin-top:10px"><button data-act="pick-csv" id="importCsvBtn">Import Fitbod CSV</button><button data-act="export">Export backup</button><button data-act="pick-json">Restore backup</button>${S.seedAvailable === false ? '' : '<button data-act="seed">Re-import bundled history</button>'}</div>
     <input type="file" id="fileJson" accept=".json,application/json" class="hidden"><input type="file" id="fileCsv" accept=".csv,text/csv,text/plain,text/comma-separated-values" class="hidden">
     <div style="margin-top:14px"><button class="btn-danger" data-act="reset">Erase all data</button></div></div>
-  <div class="sub" style="text-align:center">FitOne v2 · ${S.workouts.length} workouts stored</div>`;
+  <div class="sub" style="text-align:center">FitMax · ${S.workouts.length} workouts stored</div>`;
 }
 
 // ------------------------------------------------------------------ render
@@ -535,11 +535,11 @@ function importCsv(text, label) {
 function readFile(file) { return new Promise((res, rej) => { const f = new FileReader(); f.onload = () => res(f.result); f.onerror = rej; f.readAsText(file); }); }
 
 async function exportBackup() {
-  const text = store.exportBackup(S); const name = `fitone-backup-${localDayKey(now())}.json`;
+  const text = store.exportBackup(S); const name = `fitmax-backup-${localDayKey(now())}.json`;
   S.lastBackup = now().toISOString(); persist();
   try {
     const file = new File([text], name, { type: 'application/json' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'FitOne backup' }); return; }
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'FitMax backup' }); return; }
   } catch (e) { if (e && e.name === 'AbortError') return; }
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = name; document.body.appendChild(a); a.click(); a.remove();
   toast('Backup saved'); render();
@@ -551,7 +551,7 @@ async function shareWorkout(id) {
   const text = buildShareText(w, { workouts: S.workouts, weightLog: S.weightLog, settings: S.settings });
   window.__lastShare = text;
   if (navigator.share) {
-    try { await navigator.share({ title: 'FitOne workout', text }); return 'shared'; }
+    try { await navigator.share({ title: 'FitMax workout', text }); return 'shared'; }
     catch (e) { if (e && e.name === 'AbortError') return 'cancelled'; }
   }
   let ok = false;

@@ -38,7 +38,7 @@ export function setsText(e) {
 export function buildShareText(w, ctx) {
   const d = new Date(w.date);
   const lines = [];
-  lines.push(`FitOne workout · ${d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}`);
+  lines.push(`FitMax workout · ${d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}`);
   lines.push(`${dayLabel(w)} — ${w.durationEstimated ? '~' : ''}${fmtDur(w.durationSec)} · ${w.calories} kcal (est.)`);
   const log = [...(ctx.weightLog || [])].sort((a, b) => new Date(a.date) - new Date(b.date));
   const latest = log.length ? log[log.length - 1] : null;
