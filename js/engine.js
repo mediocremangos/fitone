@@ -5,6 +5,7 @@ import { EXERCISES, BY_ID, GROUP_MUSCLES, exInfo, ZONES, ZONE_WALK_ORDER, zoneOf
 export const DEFAULT_SETTINGS = {
   bodyWeightLb: 208, goalLowLb: 198, goalHighLb: 200, age: 29, heightIn: 68,
   planMode: 'program',      // 'program' (A/B/C rotation) or 'auto' (generator)
+  theme: 'neon-night',      // neon-night (default) | sunset-glass | bold-blocks | classic
   targetMinutes: 40,        // generator aims for targetMinutes ± 3 and always stays within 30-45
   assertive: true,          // slightly more aggressive progression
   restScale: 1,             // multiplies rest times

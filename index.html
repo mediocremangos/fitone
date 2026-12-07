@@ -19,6 +19,20 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="FitMax">
 <meta name="format-detection" content="telephone=no">
+<script>
+(function(){
+  var themes = ['neon-night','sunset-glass','bold-blocks','classic'];
+  var q = new URLSearchParams(location.search).get('theme');
+  var saved = null;
+  try {
+    var raw = localStorage.getItem('fitone.v1');
+    if (raw) saved = (JSON.parse(raw).settings || {}).theme;
+  } catch (e) {}
+  var t = themes.indexOf(q) >= 0 ? q : (themes.indexOf(saved) >= 0 ? saved : 'neon-night');
+  if (t && t !== 'classic') document.documentElement.setAttribute('data-theme', t);
+  else if (t === 'classic') document.documentElement.removeAttribute('data-theme');
+})();
+</script>
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>

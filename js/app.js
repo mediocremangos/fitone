@@ -375,6 +375,8 @@ function viewSettings() {
     <div class="f"><label>Rest times</label><select class="inp" data-set="restScale"><option value="0.8" ${s.restScale == 0.8 ? 'selected' : ''}>Shorter</option><option value="1" ${s.restScale == 1 ? 'selected' : ''}>Normal</option><option value="1.25" ${s.restScale == 1.25 ? 'selected' : ''}>Longer</option></select></div>
     ${sw('sound', 'Timer beep')}${sw('vibrate', 'Vibrate on timer')}
     ${(s.excluded || []).length ? `<div class="sub" style="margin-top:6px">Hidden exercises: ${(s.excluded).map(id => esc(exInfo(id).name)).join(', ')} <button class="link" data-act="unhide">Show all</button></div>` : ''}</div>
+  <div class="card"><b>Color theme</b><div class="sub">Neon Night is the default. Sunset Glass and Bold Blocks stay available here.</div>
+    <div class="themegrid" id="themeGrid">${THEMES.map(t => `<button class="themeopt ${currentTheme() === t.id ? 'on' : ''}" data-act="theme" data-v="${t.id}"><span class="swatches">${t.sw.map(c => `<i style="background:${c}"></i>`).join('')}</span><b>${t.name}</b></button>`).join('')}</div></div>
   <div class="card"><b>Data</b><div class="sub">Everything stays on this device. Last backup: ${lastBk}</div>
     <div class="row" style="flex-wrap:wrap;margin-top:10px"><button data-act="pick-csv" id="importCsvBtn">Import Fitbod CSV</button><button data-act="export">Export backup</button><button data-act="pick-json">Restore backup</button>${S.seedAvailable === false ? '' : '<button data-act="seed">Re-import bundled history</button>'}</div>
     <input type="file" id="fileJson" accept=".json,application/json" class="hidden"><input type="file" id="fileCsv" accept=".csv,text/csv,text/plain,text/comma-separated-values" class="hidden">
@@ -571,6 +573,7 @@ const ACTIONS = {
   day: el => { const d = el.dataset.v; S.programSel = d === nextProgramDay(S.workouts) ? null : d; S.plan = null; persist(); render(); },
   choose: el => { S.programPrefs = { ...(S.programPrefs || {}), [el.dataset.key]: el.dataset.id }; S.plan = null; persist(); render(); },
   mode: el => { S.settings.planMode = el.dataset.v; S.plan = null; persist(); render(); },
+  theme: el => { S.settings.theme = applyTheme(el.dataset.v); persist(); render(); },
   end: () => endWorkout(false),
   'end-confirm': () => endWorkout(true),
   close: () => closeSheet(),
@@ -661,8 +664,31 @@ document.addEventListener('change', async ev => {
 document.addEventListener('focusin', ev => { const t = ev.target; if (t.classList && t.classList.contains('inp') && t.tagName === 'INPUT') setTimeout(() => { try { t.select(); } catch (e) { } }, 0); });
 $('#sheet').addEventListener('click', ev => { if (ev.target.id === 'sheet') closeSheet(); });
 
+const THEMES = [
+  { id: 'classic', name: 'Current', sw: ['#4f7cff', '#6a93ff', '#2fd27a'] },
+  { id: 'neon-night', name: 'Neon Night', sw: ['#ffcf01', '#ff7a1a', '#ff2e88'] },
+  { id: 'sunset-glass', name: 'Sunset Glass', sw: ['#ffcf01', '#ff7a1a', '#ff2e88'] },
+  { id: 'bold-blocks', name: 'Bold Blocks', sw: ['#ffcf01', '#ff7a1a', '#ff2e88'] },
+];
+function themeFromUrl() {
+  const q = new URLSearchParams(location.search).get('theme');
+  return THEMES.some(t => t.id === q) ? q : null;
+}
+function applyTheme(id) {
+  const t = THEMES.some(x => x.id === id) ? id : 'neon-night';
+  if (t === 'classic') document.documentElement.removeAttribute('data-theme');
+  else document.documentElement.setAttribute('data-theme', t);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', t === 'classic' ? '#0b0f1a' : '#000000');
+  return t;
+}
+function currentTheme() {
+  return themeFromUrl() || (THEMES.some(t => t.id === S.settings.theme) ? S.settings.theme : 'neon-night');
+}
+
 // ------------------------------------------------------------------ boot
 async function boot() {
+  applyTheme(currentTheme());
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => { });
   if (S.active) keepAwake(true);
   if (S.active && ui.tab === 'home') ui.tab = 'workout';
