@@ -328,3 +328,5 @@ html[data-theme="bold-blocks"] .inp{background:#1c1c1c;color:#fff}
 .cloud-offline,.cloud-syncing,.cloud-signing-in{color:var(--mute)}
 .cloud-error,.cloud-err{color:var(--bad)}
 .cloud-err{margin-top:8px}
+/* file pickers: visually hidden but still rendered (iOS can ignore programmatic clicks on display:none inputs) */
+.filepick{position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0;overflow:hidden;pointer-events:none}

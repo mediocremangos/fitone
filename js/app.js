@@ -382,7 +382,7 @@ function viewSettings() {
   ${cloudCardHtml()}
   <div class="card"><b>Data</b><div class="sub">Saved on this device${cloud && cloud.signedIn ? ' and synced to your cloud account' : ''}. Last backup: ${lastBk}</div>
     <div class="row" style="flex-wrap:wrap;margin-top:10px"><button data-act="pick-csv" id="importCsvBtn">Import Fitbod CSV</button><button data-act="export">Export backup</button><button data-act="pick-json">Restore backup</button>${S.seedAvailable === false ? '' : '<button data-act="seed">Re-import bundled history</button>'}</div>
-    <input type="file" id="fileJson" accept=".json,application/json" class="hidden"><input type="file" id="fileCsv" accept=".csv,text/csv,text/plain,text/comma-separated-values" class="hidden">
+    ${lastImport ? `<div class="sub importres ${lastImport.ok ? '' : 'cloud-err'}" id="importResult" style="margin-top:10px">${esc(lastImport.msg)}</div>` : ''}
     <div style="margin-top:14px"><button class="btn-danger" data-act="reset">Erase all data</button></div></div>
   <div class="sub" style="text-align:center">FitMax · ${S.workouts.length} workouts stored</div>`;
 }
@@ -528,16 +528,41 @@ async function loadSeed(manual) {
     S.seeded = true; persist(); return n;
   } catch (err) { S.seedAvailable = false; if (manual) toast('No bundled history here — use Import Fitbod CSV.'); return -1; }
 }
+let lastImport = null; // shown in Settings -> Data so the result stays visible after the toast fades
 function importCsv(text, label) {
   const r = parseFitbodCSV(text, { bodyWeightLb: S.settings.bodyWeightLb });
-  if (!r.workouts.length) { toast(r.warnings[0] || 'No workouts found in that file.'); return 0; }
+  if (!r.workouts.length) { lastImport = { ok: false, msg: r.warnings[0] || 'No workouts found in that file.' }; toast(lastImport.msg); render(); return 0; }
   const added = store.mergeWorkouts(S, r.workouts);
   S.seeded = true; S.plan = null; persist();
   const unk = Object.keys(r.unknown).length;
-  toast(`Imported ${added} workout${added === 1 ? '' : 's'} (${r.stats.sets} sets) from ${label}${unk ? ` · ${unk} unrecognized exercise${unk === 1 ? '' : 's'} kept` : ''}`);
+  const already = r.workouts.length - added;
+  const msg = (added ? `Imported ${added} workout${added === 1 ? '' : 's'} (${r.stats.sets} sets) from ${label}` : `No new workouts: all ${r.workouts.length} in that file are already in FitMax`)
+    + (added && already > 0 ? ` · ${already} already there` : '') + (unk ? ` · ${unk} unrecognized exercise${unk === 1 ? '' : 's'} kept` : '');
+  lastImport = { ok: true, msg: msg + ` · ${S.workouts.length} workouts stored` };
+  toast(msg);
   render(); return added;
 }
-function readFile(file) { return new Promise((res, rej) => { const f = new FileReader(); f.onload = () => res(f.result); f.onerror = rej; f.readAsText(file); }); }
+/** Decode CSV/JSON text: UTF-8, or UTF-16 when the file starts with a UTF-16 byte-order mark (some exports / apps). */
+function decodeText(buf) {
+  const b = new Uint8Array(buf);
+  if (b.length >= 2 && b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(b.subarray(2));
+  if (b.length >= 2 && b[0] === 0xfe && b[1] === 0xff) return new TextDecoder('utf-16be').decode(b.subarray(2));
+  return new TextDecoder('utf-8').decode(b);
+}
+async function readFile(file) {
+  if (file.arrayBuffer) { try { return decodeText(await file.arrayBuffer()); } catch (e) { /* fall back to FileReader */ } }
+  return new Promise((res, rej) => { const f = new FileReader(); f.onload = () => res(f.result); f.onerror = () => rej(f.error || new Error('read failed')); f.readAsText(file); });
+}
+let pickerOpen = false, pendingRender = false;
+function openPicker(sel) {
+  const f = $(sel); if (!f) return;
+  pickerOpen = true;
+  const done = () => { window.removeEventListener('focus', onFocus); setTimeout(() => { if (pickerOpen && !(f.files && f.files.length)) endPicker(); }, 800); };
+  const onFocus = () => done();
+  window.addEventListener('focus', onFocus);
+  f.click();
+}
+function endPicker() { pickerOpen = false; if (pendingRender) { pendingRender = false; if (ui.tab !== 'workout') render(); } }
 
 async function exportBackup() {
   const text = store.exportBackup(S); const name = `fitmax-backup-${localDayKey(now())}.json`;
@@ -584,8 +609,8 @@ const ACTIONS = {
   logweight: () => { const i = $('#wlInput'); const v = parseFloat(i && i.value); if (isNaN(v)) { toast('Type your weight first.'); return; } logWeight(v); },
   'done-summary': () => { ui.tab = 'home'; render(false); window.scrollTo(0, 0); },
   seed: async () => { const n = await loadSeed(true); if (n === 0) toast('Bundled history already imported.'); render(); },
-  'pick-csv': () => { let f = $('#fileCsv'); if (!f) { ui.tab = 'settings'; render(false); f = $('#fileCsv'); } f.click(); },
-  'pick-json': () => $('#fileJson').click(),
+  'pick-csv': () => openPicker('#fileCsv'),
+  'pick-json': () => openPicker('#fileJson'),
   export: () => exportBackup(),
   toggle: el => {
     const A = S.active; const e = +el.dataset.e, s = +el.dataset.s; const st = A.exercises[e].sets[s];
@@ -645,9 +670,17 @@ document.addEventListener('click', ev => {
 document.addEventListener('change', async ev => {
   const t = ev.target;
   if (t.id === 'histSel') { ui.histEx = t.value; render(); return; }
-  if (t.id === 'fileCsv' && t.files[0]) { importCsv(await readFile(t.files[0]), 'Fitbod CSV'); t.value = ''; return; }
+  if (t.id === 'fileCsv' && t.files[0]) {
+    const file = t.files[0]; pickerOpen = false; pendingRender = false;
+    try { importCsv(await readFile(file), 'Fitbod CSV'); }
+    catch (e) { lastImport = { ok: false, msg: `Could not read ${file.name || 'that file'}. If it is stored in iCloud, open it in Files first so it downloads, then try again.` }; toast(lastImport.msg); render(); }
+    t.value = ''; return;
+  }
   if (t.id === 'fileJson' && t.files[0]) {
-    const b = store.parseBackup(await readFile(t.files[0]));
+    pickerOpen = false; pendingRender = false;
+    let text;
+    try { text = await readFile(t.files[0]); } catch (e) { toast('Could not read that backup file. Try again.'); t.value = ''; return; }
+    const b = store.parseBackup(text);
     if (!b.ok) { toast(b.error); return; }
     S.settings = { ...DEFAULT_SETTINGS, ...b.settings }; S.workouts = []; store.mergeWorkouts(S, b.workouts); S.weightLog = b.weightLog; S.programPrefs = b.programPrefs || {}; S.plan = null; S.seeded = true; persist();
     toast(`Restored ${b.workouts.length} workouts`); render(); t.value = ''; return;
@@ -736,6 +769,7 @@ function applyRemote(patch) {
   if (!S.active) S.plan = null;
   if (S.workouts.length) S.seeded = true;
   store.save(S);                                             // not persist(): this came from the cloud, nothing to re-upload
+  if (pickerOpen) { pendingRender = true; return; }          // re-rendering now could interrupt an open file picker
   if (ui.tab !== 'workout' && !document.querySelector('#app input:focus, #app select:focus')) render();
 }
 function fmtWhen(isoStr) {

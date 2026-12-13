@@ -41,6 +41,8 @@
 <nav id="tabs" class="tabs"></nav>
 <div id="sheet" class="sheet hidden"></div>
 <div id="toast" class="toast hidden"></div>
+<!-- file pickers live outside #app so a re-render (e.g. cloud sync finishing while the iOS picker is open) can't drop the chosen file -->
+<input type="file" id="fileJson" accept=".json,application/json" class="filepick" tabindex="-1" aria-hidden="true"><input type="file" id="fileCsv" accept=".csv,.txt,text/csv,text/plain,text/comma-separated-values,application/csv,application/vnd.ms-excel" class="filepick" tabindex="-1" aria-hidden="true">
 <noscript>FitMax needs JavaScript.</noscript>
 <script type="module" src="js/app.js"></script>
 </body>
