@@ -319,3 +319,12 @@ html[data-theme="bold-blocks"] .inp{background:#1c1c1c;color:#fff}
 .themeopt.on{border-color:var(--accent)}
 .themeopt .swatches{display:flex;gap:4px}
 .themeopt .swatches i{width:16px;height:16px;border-radius:50%;display:block}
+/* cloud sync card */
+.cloudform{display:grid;gap:8px;margin-top:10px}
+.cloudform .inp{width:100%;text-align:left;font-size:16px;padding:12px}
+.cloudform button{width:100%}
+.cloudstat{margin-top:8px;font-weight:600;font-size:14px}
+.cloud-synced{color:var(--ok)}
+.cloud-offline,.cloud-syncing,.cloud-signing-in{color:var(--mute)}
+.cloud-error,.cloud-err{color:var(--bad)}
+.cloud-err{margin-top:8px}

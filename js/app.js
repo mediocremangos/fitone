@@ -7,13 +7,15 @@ import { parseFitbodCSV } from './csv.js';
 import { PROGRAM, nextProgramDay, buildProgramDay, swapInProgram, programAlternatives } from './program.js';
 import { buildShareText, dayLabel, setsText } from './share.js';
 import * as store from './store.js';
+import { createCloud } from './cloud.js';
 
 let S = store.load();
 const ui = { tab: 'home', histEx: null, seedTried: false };
 const now = () => (typeof window !== 'undefined' && window.__now ? new Date(window.__now) : new Date());
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const persist = () => store.save(S);
+const persist = () => { store.save(S); if (cloud) cloud.changed(); };
+let cloud = null; // cloud sync controller (created at boot; optional, FitMax works fully without it)
 const EMPH = { push: 'Push focus', pull: 'Pull focus', legs: 'Leg focus' };
 const CHOICE_LABEL = { deadlift: 'Deadlift', finisher: 'Finisher', cardio: 'Cardio' };
 const isProgram = p => p && p.mode === 'program';
@@ -377,7 +379,8 @@ function viewSettings() {
     ${(s.excluded || []).length ? `<div class="sub" style="margin-top:6px">Hidden exercises: ${(s.excluded).map(id => esc(exInfo(id).name)).join(', ')} <button class="link" data-act="unhide">Show all</button></div>` : ''}</div>
   <div class="card"><b>Color theme</b><div class="sub">Neon Night is the default. Sunset Glass and Bold Blocks stay available here.</div>
     <div class="themegrid" id="themeGrid">${THEMES.map(t => `<button class="themeopt ${currentTheme() === t.id ? 'on' : ''}" data-act="theme" data-v="${t.id}"><span class="swatches">${t.sw.map(c => `<i style="background:${c}"></i>`).join('')}</span><b>${t.name}</b></button>`).join('')}</div></div>
-  <div class="card"><b>Data</b><div class="sub">Everything stays on this device. Last backup: ${lastBk}</div>
+  ${cloudCardHtml()}
+  <div class="card"><b>Data</b><div class="sub">Saved on this device${cloud && cloud.signedIn ? ' and synced to your cloud account' : ''}. Last backup: ${lastBk}</div>
     <div class="row" style="flex-wrap:wrap;margin-top:10px"><button data-act="pick-csv" id="importCsvBtn">Import Fitbod CSV</button><button data-act="export">Export backup</button><button data-act="pick-json">Restore backup</button>${S.seedAvailable === false ? '' : '<button data-act="seed">Re-import bundled history</button>'}</div>
     <input type="file" id="fileJson" accept=".json,application/json" class="hidden"><input type="file" id="fileCsv" accept=".csv,text/csv,text/plain,text/comma-separated-values" class="hidden">
     <div style="margin-top:14px"><button class="btn-danger" data-act="reset">Erase all data</button></div></div>
@@ -627,9 +630,12 @@ const ACTIONS = {
   delw: el => {
     sheet(`<h3>Delete this workout?</h3><div class="sub">It will be removed from history and progression.</div><button class="opt btn-danger" data-act="delw-do" data-id="${esc(el.dataset.id)}">Delete</button><button class="opt" data-act="close">Cancel</button>`);
   },
-  'delw-do': el => { S.workouts = S.workouts.filter(w => w.id !== el.dataset.id); S.plan = null; persist(); closeSheet(); render(); },
-  reset: () => sheet(`<h3>Erase everything?</h3><div class="sub">Deletes all workouts and settings on this device. Export a backup first if unsure.</div><button class="opt btn-danger" data-act="reset-do">Erase all data</button><button class="opt" data-act="close">Cancel</button>`),
-  'reset-do': () => { S = store.emptyState(); S.seeded = true; persist(); closeSheet(); ui.tab = 'home'; render(false); toast('All data erased.'); },
+  'delw-do': el => { const gone = S.workouts.find(w => w.id === el.dataset.id); if (gone && cloud) cloud.markDeleted('w', gone); S.workouts = S.workouts.filter(w => w.id !== el.dataset.id); S.plan = null; persist(); closeSheet(); render(); },
+  'cloud-sync': async () => { if (!cloud) return; const r = await cloud.syncNow(); if (r) toast(r.pushed || r.pulled ? `Synced · ${r.pushed} up, ${r.pulled} down` : 'Up to date'); },
+  'cloud-signout': () => sheet(`<h3>Sign out of cloud sync?</h3><div class="sub">Your workouts stay on this phone and in the cloud. Changes made while signed out upload the next time you sign in.</div><button class="opt btn-primary" data-act="cloud-signout-do">Sign out</button><button class="opt" data-act="close">Cancel</button>`),
+  'cloud-signout-do': async () => { closeSheet(); if (cloud) await cloud.signOut(); toast('Signed out of cloud sync'); },
+  reset: () => sheet(`<h3>Erase everything?</h3><div class="sub">Deletes all workouts and settings on this device. Export a backup first if unsure.${cloud && cloud.signedIn ? ' Your cloud copy is kept, and this signs FitMax out of cloud sync.' : ''}</div><button class="opt btn-danger" data-act="reset-do">Erase all data</button><button class="opt" data-act="close">Cancel</button>`),
+  'reset-do': async () => { if (cloud) await cloud.forget(); S = store.emptyState(); S.seeded = true; persist(); closeSheet(); ui.tab = 'home'; render(false); toast('All data erased.'); },
 };
 
 document.addEventListener('click', ev => {
@@ -660,8 +666,19 @@ document.addEventListener('change', async ev => {
     persist(); // no re-render here: keeps the tap on the check button from being swallowed
   }
 });
+document.addEventListener('submit', async ev => {
+  if (ev.target.id !== 'cloudForm') return;
+  ev.preventDefault();
+  const email = $('#cloudEmail').value, pw = $('#cloudPw').value;
+  if (!email || !pw || !cloud) return;
+  try {
+    const r = await cloud.signIn(email, pw);
+    toast(r ? `Cloud sync on · ${S.workouts.length} workouts synced` : 'Signed in · will sync when you have signal');
+  } catch (e) { /* message shown in the card */ }
+  if (ui.tab === 'settings') render();
+});
 // select the whole value when a field is focused so a tap + type overwrites it (handy mid-workout)
-document.addEventListener('focusin', ev => { const t = ev.target; if (t.classList && t.classList.contains('inp') && t.tagName === 'INPUT') setTimeout(() => { try { t.select(); } catch (e) { } }, 0); });
+document.addEventListener('focusin', ev => { const t = ev.target; if (t.classList && t.classList.contains('inp') && t.tagName === 'INPUT' && !t.closest('#cloudForm')) setTimeout(() => { try { t.select(); } catch (e) { } }, 0); });
 $('#sheet').addEventListener('click', ev => { if (ev.target.id === 'sheet') closeSheet(); });
 
 const THEMES = [
@@ -694,6 +711,75 @@ async function boot() {
   if (S.active && ui.tab === 'home') ui.tab = 'workout';
   render(false);
   if (!S.seeded && S.workouts.length === 0 && !ui.seedTried) { ui.seedTried = true; const n = await loadSeed(false); render(); }
+  startCloud();
 }
-window.__fitone = { get state() { return S; }, ui, render, ACTIONS, now, shareWorkout, logWeight, get wakeLock() { return wakeLock; }, keepAwake };
+
+// ------------------------------------------------------------------ cloud sync
+function startCloud() {
+  try {
+    cloud = createCloud({ getState: () => S, apply: applyRemote, onStatus: updateCloudCard, now });
+  } catch (e) { cloud = null; return; }
+  cloud.start().catch(() => { });
+  window.addEventListener('online', () => cloud.syncNow());
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || !cloud.signedIn) return;
+    const s = cloud.status(); const age = s.lastSyncAt ? Date.now() - new Date(s.lastSyncAt).getTime() : Infinity;
+    if (s.pending || age > 60000) cloud.syncNow();
+  });
+}
+/** Cloud changes merged in by the sync engine (another device, or a fresh install pulling history). */
+function applyRemote(patch) {
+  if (patch.workouts) S.workouts = patch.workouts;
+  if (patch.weightLog) S.weightLog = patch.weightLog;
+  if (patch.settings) { S.settings = { ...DEFAULT_SETTINGS, ...patch.settings }; applyTheme(currentTheme()); }
+  if (patch.programPrefs) S.programPrefs = patch.programPrefs;
+  if (!S.active) S.plan = null;
+  if (S.workouts.length) S.seeded = true;
+  store.save(S);                                             // not persist(): this came from the cloud, nothing to re-upload
+  if (ui.tab !== 'workout' && !document.querySelector('#app input:focus, #app select:focus')) render();
+}
+function fmtWhen(isoStr) {
+  if (!isoStr) return 'never';
+  const d = new Date(isoStr), t = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return localDayKey(d) === localDayKey(new Date()) ? t : d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ', ' + t;
+}
+function cloudStatusText(s) {
+  const q = s.pending ? `${s.pending} change${s.pending === 1 ? '' : 's'} waiting` : 'all changes saved';
+  if (s.phase === 'signing-in') return 'Signing in…';
+  if (s.phase === 'syncing') return 'Syncing…';
+  if (s.phase === 'offline') return `Offline · ${q} · retries automatically`;
+  if (s.phase === 'error') return `Sync problem: ${esc(s.error)} · ${q}`;
+  return `Synced · ${q}`;
+}
+function cloudCardHtml() {
+  const s = cloud ? cloud.status() : { configured: false };
+  if (!s.configured) return '';
+  if (!s.user) {
+    return `<div class="card" id="cloudCard"><b>Cloud sync</b>
+      <div class="sub">Optional. Backs up your workouts, body weight and settings to your account (same login as Snacktime) so Arnold can follow along. FitMax works fully offline either way.</div>
+      <form id="cloudForm" class="cloudform" autocomplete="on">
+        <input class="inp" type="email" id="cloudEmail" name="email" autocomplete="username" inputmode="email" autocapitalize="off" spellcheck="false" placeholder="Email" required>
+        <input class="inp" type="password" id="cloudPw" name="password" autocomplete="current-password" placeholder="Password" required>
+        <button type="submit" class="btn-primary" id="cloudSignIn" ${s.phase === 'signing-in' ? 'disabled' : ''}>${s.phase === 'signing-in' ? 'Signing in…' : 'Sign in'}</button>
+      </form>
+      ${s.error ? `<div class="sub cloud-err">${esc(s.error)}</div>` : ''}</div>`;
+  }
+  return `<div class="card" id="cloudCard"><div class="row spread"><b>Cloud sync</b><span class="badge b-reps">On</span></div>
+    <div class="sub">Signed in as ${esc(s.user.email || 'your account')}</div>
+    <div class="cloudstat cloud-${s.phase}" id="cloudStatus">${cloudStatusText(s)}</div>
+    <div class="sub">Last synced: ${fmtWhen(s.lastSyncAt)}</div>
+    <div class="row" style="flex-wrap:wrap;margin-top:10px"><button data-act="cloud-sync" id="cloudSyncBtn" ${s.phase === 'syncing' ? 'disabled' : ''}>Sync now</button><button class="btn-ghost" data-act="cloud-signout">Sign out</button></div></div>`;
+}
+function updateCloudCard() {
+  if (ui.tab !== 'settings') return;
+  const el = $('#cloudCard'); if (!el) return;
+  if (el.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') {   // don't wipe what Jake is typing
+    const b = $('#cloudSignIn'); const s = cloud.status();
+    if (b) { b.disabled = s.phase === 'signing-in'; b.textContent = s.phase === 'signing-in' ? 'Signing in…' : 'Sign in'; }
+    return;
+  }
+  const t = document.createElement('div'); t.innerHTML = cloudCardHtml();
+  if (t.firstElementChild) el.replaceWith(t.firstElementChild);
+}
+window.__fitone = { get state() { return S; }, ui, render, ACTIONS, now, shareWorkout, logWeight, get wakeLock() { return wakeLock; }, keepAwake, get cloud() { return cloud; } };
 boot();
