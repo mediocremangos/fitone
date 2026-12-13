@@ -45,7 +45,12 @@ export function buildShareText(w, ctx) {
   const bw = latest ? latest.lb : ctx.settings && ctx.settings.bodyWeightLb;
   if (bw) lines.push(`Body weight: ${fmtNum(bw)} lb${latest ? ' (' + new Date(latest.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ')' : ''}`);
   lines.push('');
-  for (const e of w.exercises) lines.push(`${e.label ? e.label + ' ' : ''}${e.name}: ${setsText(e)}`);
+  for (const e of w.exercises) {
+    lines.push(`${e.label ? e.label + ' ' : ''}${e.name}: ${setsText(e)}`);
+    e.sets.forEach((st, i) => { const n = String(st.note ?? '').trim(); if (n) lines.push(`   ↳ set ${i + 1} note: ${n}`); });
+  }
+  const wn = String(w.notes ?? '').trim();
+  if (wn) { lines.push(''); lines.push('Workout notes: ' + wn); }
   const prs = findPRs(w, ctx.workouts || []);
   lines.push('');
   lines.push(prs.length ? 'New PRs: ' + prs.join('; ') : 'New PRs: none this time');

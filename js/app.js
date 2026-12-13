@@ -10,7 +10,7 @@ import * as store from './store.js';
 import { createCloud } from './cloud.js';
 
 let S = store.load();
-const ui = { tab: 'home', histEx: null, seedTried: false };
+const ui = { tab: 'home', histEx: null, seedTried: false, noteOpen: new Set() };
 const now = () => (typeof window !== 'undefined' && window.__now ? new Date(window.__now) : new Date());
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -227,22 +227,40 @@ function viewHome() {
   return h;
 }
 
+const noteKey = (e, i) => e + ':' + i;
+const cleanNote = v => String(v ?? '').trim();
+function setNote(st, v) { const n = cleanNote(v); if (n) st.note = n; else delete st.note; }
+/** Note toggle + inline note under a set row. Open when tapped, or while it holds a note. */
+function noteBtn(ex, e, i) {
+  const st = ex.sets[i], has = !!cleanNote(st.note);
+  return `<button class="notebtn${has ? ' has' : ''}" data-act="note" data-e="${e}" data-s="${i}" aria-label="${has ? 'Edit' : 'Add'} note for set ${i + 1}" aria-pressed="${ui.noteOpen.has(noteKey(e, i))}">✎</button>`;
+}
+function noteLine(ex, e, i) {
+  const st = ex.sets[i], k = noteKey(e, i), has = !!cleanNote(st.note);
+  if (ui.noteOpen.has(k)) return `<div class="noterow"><textarea class="noteinput" rows="2" maxlength="500" data-note="${k}" data-e="${e}" data-s="${i}" placeholder="How did that set feel? e.g. tough, felt easy, form note…" aria-label="Note for set ${i + 1}">${esc(st.note || '')}</textarea></div>`;
+  if (has) return `<button class="noteview" data-act="note" data-e="${e}" data-s="${i}"><span class="ni">✎</span>${esc(st.note)}</button>`;
+  return '';
+}
 function setRow(ex, e, i, nextKey) {
   const info = exInfo(ex.exId, ex.name), st = ex.sets[i];
   const cls = (st.done ? ' done' : '') + (nextKey === e + ':' + i ? ' next' : '');
   const chk = `<button class="chk" data-act="toggle" data-e="${e}" data-s="${i}" aria-label="Complete set ${i + 1}">✓</button>`;
+  return setRowHtml(ex, e, i, nextKey, info, st, cls, chk) + noteLine(ex, e, i);
+}
+function setRowHtml(ex, e, i, nextKey, info, st, cls, chk) {
+  const nb = noteBtn(ex, e, i);
   const inp = (f, v, mode = 'decimal', lab = '') => `<div><input class="inp" inputmode="${mode}" data-f="${f}" data-e="${e}" data-s="${i}" value="${esc(v)}" aria-label="${f}">${lab ? `<span class="lab">${lab}</span>` : ''}</div>`;
   const play = `<button class="play" data-act="play" data-e="${e}" data-s="${i}" aria-label="Start timer">▶</button>`;
   switch (info.kind) {
-    case 'walk': return `<div class="set walk${cls}"><span class="i">${i + 1}</span>${inp('duration', fmtDur(st.duration), 'numeric', 'min:sec')}${inp('speed', fmtNum(st.speed || 3), 'decimal', 'mph')}${inp('incline', fmtNum(st.incline || 0), 'decimal', 'incline %')}${play}${chk}</div>`;
-    case 'cardio': return `<div class="set bike${cls}"><span class="i">${i + 1}</span>${inp('duration', fmtDur(st.duration), 'numeric', 'min:sec')}${inp('level', fmtNum(st.level || 0), 'decimal', 'level')}${play}${chk}</div>`;
-    case 'timed': return `<div class="set timed${cls}"><span class="i">${i + 1}</span><div class="row" style="gap:6px">${inp('duration', fmtDur(st.duration), 'numeric', 'min:sec')}${info.weighted ? inp('weight', fmtNum(st.weight || 0), 'decimal', 'lb') : ''}</div>${play}${chk}</div>`;
-    case 'carry': return `<div class="set${cls}"><span class="i">${i + 1}</span>${inp('distance', fmtNum(st.distance || 0), 'numeric', 'yards')}<span class="x">×</span>${inp('weight', fmtNum(st.weight || 0), 'decimal', 'lb/hand')}${chk}</div>`;
-    case 'sled': return `<div class="set${cls}"><span class="i">${i + 1}</span><div><button class="inp setbtn" data-act="cycle" data-e="${e}" data-s="${i}" aria-label="Sled setting">${esc(st.setting || 'Medium')}</button><span class="lab">setting (tap)</span></div><span class="x">·</span>${inp('lengths', st.lengths ?? 1, 'numeric', 'lengths')}${chk}</div>`;
+    case 'walk': return `<div class="set walk${cls}"><span class="i">${i + 1}</span>${inp('duration', fmtDur(st.duration), 'numeric', 'min:sec')}${inp('speed', fmtNum(st.speed || 3), 'decimal', 'mph')}${inp('incline', fmtNum(st.incline || 0), 'decimal', 'incline %')}${play}${nb}${chk}</div>`;
+    case 'cardio': return `<div class="set bike${cls}"><span class="i">${i + 1}</span>${inp('duration', fmtDur(st.duration), 'numeric', 'min:sec')}${inp('level', fmtNum(st.level || 0), 'decimal', 'level')}${play}${nb}${chk}</div>`;
+    case 'timed': return `<div class="set timed${cls}"><span class="i">${i + 1}</span><div class="row" style="gap:6px">${inp('duration', fmtDur(st.duration), 'numeric', 'min:sec')}${info.weighted ? inp('weight', fmtNum(st.weight || 0), 'decimal', 'lb') : ''}</div>${play}${nb}${chk}</div>`;
+    case 'carry': return `<div class="set${cls}"><span class="i">${i + 1}</span>${inp('distance', fmtNum(st.distance || 0), 'numeric', 'yards')}<span class="x">×</span>${inp('weight', fmtNum(st.weight || 0), 'decimal', 'lb/hand')}${nb}${chk}</div>`;
+    case 'sled': return `<div class="set${cls}"><span class="i">${i + 1}</span><div><button class="inp setbtn" data-act="cycle" data-e="${e}" data-s="${i}" aria-label="Sled setting">${esc(st.setting || 'Medium')}</button><span class="lab">setting (tap)</span></div><span class="x">·</span>${inp('lengths', st.lengths ?? 1, 'numeric', 'lengths')}${nb}${chk}</div>`;
   }
   const wl = info.kind === 'bw' ? 'added lb' : perHand(info) ? 'lb/hand' : 'lb';
   const rl = (ex.max || (st.target && st.target.max)) ? 'reps (max)' : (info.repLabel || 'reps');
-  return `<div class="set${cls}"><span class="i">${i + 1}</span>${inp('reps', st.reps ?? 0, 'numeric', rl)}<span class="x">×</span>${inp('weight', fmtNum(st.weight || 0), 'decimal', wl)}${chk}</div>`;
+  return `<div class="set${cls}"><span class="i">${i + 1}</span>${inp('reps', st.reps ?? 0, 'numeric', rl)}<span class="x">×</span>${inp('weight', fmtNum(st.weight || 0), 'decimal', wl)}${nb}${chk}</div>`;
 }
 
 function viewWorkout() {
@@ -275,6 +293,7 @@ function viewWorkout() {
       <div class="links">${info.kind === 'walk' || info.kind === 'cardio' ? '' : `<button class="link" data-act="addset" data-e="${e}">+ Add ${info.kind === 'sled' ? 'push' : info.kind === 'carry' ? 'trip' : 'set'}</button>`}${ex.sets.length > 1 ? `<button class="link mute" data-act="rmset" data-e="${e}">− Remove ${info.kind === 'sled' ? 'push' : 'set'}</button>` : ''}</div></div>`;
     }
   }
+  h += `<div class="card" id="wnotesCard"><b>Workout notes</b><textarea class="noteinput" id="wnotes" rows="2" maxlength="2000" placeholder="How did the workout feel overall?" aria-label="Workout notes">${esc(A.notes || '')}</textarea></div>`;
   return h;
 }
 
@@ -293,6 +312,13 @@ function nextTimeRows(w) {
   return exs.map(ex => `<div class="pv">${lbl(ex.label)}<div class="n"><b>${esc(ex.name)}</b></div><div class="rx">${esc(rx(ex))}<br>${badge(ex)}</div></div>`).join('');
 }
 
+/** Read-only list of the set notes saved in a workout. */
+function setNotesHtml(w) {
+  const rows = [];
+  for (const e of w.exercises) e.sets.forEach((st, i) => { if (cleanNote(st.note)) rows.push(`<div class="snrow"><span class="snx">${e.label ? esc(e.label) + ' ' : ''}${esc(e.name)} · set ${i + 1}</span> ${esc(st.note)}</div>`); });
+  return rows.length ? `<div class="setnotes"><div class="sub" style="margin-top:8px">Set notes</div>${rows.join('')}</div>` : '';
+}
+
 function viewSummary() {
   const w = S.workouts.find(x => x.id === S.summaryId);
   if (!w) { ui.tab = 'home'; return viewHome(); }
@@ -307,6 +333,8 @@ function viewSummary() {
     <div class="stat"><b>${Math.round(vol).toLocaleString()}</b><span>lb total volume</span></div>
     <div class="stat"><b>${w.program ? (w.program.day === 'D' ? 'Cardio' : 'Day ' + w.program.day) : (EMPH[w.emphasis] || 'Full').split(' ')[0]}</b><span>session</span></div></div>
     <button class="btn-primary start" style="margin-top:0" data-act="share" data-id="${esc(w.id)}" id="shareBtn">⬆ Share with coach</button>
+    <div class="card" id="snotesCard"><b>Workout notes</b> <span class="sub">shared with Arnold</span><textarea class="noteinput" id="snotes" data-wid="${esc(w.id)}" rows="2" maxlength="2000" placeholder="How did the workout feel overall?" aria-label="Workout notes">${esc(w.notes || '')}</textarea>
+      ${setNotesHtml(w)}</div>
     ${prs.length ? `<div class="card"><b>🏆 New top weights / PRs</b><div class="wl">${prs.map(esc).join('<br>')}</div></div>` : ''}
     <div class="card"><b>Body weight</b> <span class="sub">${todays ? 'logged today' : 'quick log (updates calories)'}</span>
       <div class="row" style="margin-top:8px"><input class="inp" id="wlInput" type="number" inputmode="decimal" step="0.1" placeholder="lb" value="${esc(todays ? todays.lb : '')}" style="text-align:left"><button class="btn-primary" data-act="logweight" id="wlBtn">Log</button></div></div>
@@ -357,7 +385,8 @@ function viewHistory() {
   h += `<h2>Workouts</h2><div class="card" id="wlist">${ws.length ? ws.slice(0, 60).map(w => {
     const d = new Date(w.date);
     return `<details class="w"><summary><span><b>${d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}</b> <span class="sub">${esc(focusLabel(w))}${w.source === 'fitbod' ? ' · Fitbod' : ''}</span></span><span class="sub">${w.durationEstimated ? '~' : ''}${Math.round(w.durationSec / 60)} min · ${w.calories} kcal</span></summary>
-      <div class="wl">${w.exercises.map(e => `<b>${e.label ? esc(e.label) + ' ' : ''}${esc(e.name)}</b> — ${esc(setsText(e))}`).join('<br>')}
+      <div class="wl">${w.exercises.map(e => `<b>${e.label ? esc(e.label) + ' ' : ''}${esc(e.name)}</b> — ${esc(setsText(e))}${e.sets.map((st, i) => cleanNote(st.note) ? `<div class="snrow"><span class="snx">set ${i + 1} note:</span> ${esc(st.note)}</div>` : '').join('')}`).join('<br>')}
+      ${cleanNote(w.notes) ? `<div class="wnote"><b>Workout notes:</b> ${esc(w.notes)}</div>` : ''}
       <div class="row" style="margin-top:8px"><button data-act="share" data-id="${esc(w.id)}" class="sharebtn">⬆ Share</button><button class="btn-danger" data-act="delw" data-id="${esc(w.id)}">Delete</button></div></div></details>`;
   }).join('') + (ws.length > 60 ? `<div class="sub" style="padding-top:8px">Showing latest 60 of ${ws.length}.</div>` : '') : '<div class="empty">No workouts yet. Hit Start Workout!</div>'}</div>`;
   return h;
@@ -399,14 +428,28 @@ function revealNext() {
   const r = n.getBoundingClientRect();
   if (r.top < top || r.bottom > window.innerHeight - barH) n.scrollIntoView({ block: 'center', behavior: 'instant' });
 }
+/** Remember which note field has focus (and the caret) so a re-render mid-typing doesn't interrupt it. */
+function captureNoteFocus() {
+  const a = document.activeElement;
+  if (!a || a.tagName !== 'TEXTAREA' || !(a.dataset.note || a.id === 'wnotes' || a.id === 'snotes')) return null;
+  return { sel: a.dataset.note ? `textarea[data-note="${a.dataset.note}"]` : '#' + a.id, start: a.selectionStart, end: a.selectionEnd };
+}
+function restoreNoteFocus(f) {
+  if (!f) return;
+  const el = document.querySelector(f.sel); if (!el) return;
+  el.focus({ preventScroll: true });
+  try { el.setSelectionRange(f.start, f.end); } catch (e) { }
+}
 function render(keepScroll = true) {
   const y = window.scrollY;
+  const noteFocus = captureNoteFocus();
   const views = { home: viewHome, workout: viewWorkout, summary: viewSummary, history: viewHistory, settings: viewSettings };
   if (ui.tab === 'workout' && !S.active) ui.tab = 'home';
   $('#app').innerHTML = (views[ui.tab] || viewHome)();
   $('#tabs').innerHTML = ui.tab === 'summary' ? '' : tabsHtml();
   $('#tabs').classList.toggle('hidden', ui.tab === 'summary');
   if (keepScroll) window.scrollTo(0, y);
+  restoreNoteFocus(noteFocus);
   tick();
   if (ui.tab === 'workout') requestAnimationFrame(revealNext);
 }
@@ -499,6 +542,7 @@ function endWorkout(force) {
   const durationSec = Math.max(1, Math.round((Date.now() - A.startedAt) / 1000));
   const exercises = A.exercises.map(e => ({ exId: e.exId, name: e.name, label: e.label, block: e.block, phase: e.phase, zone: e.zone, zoneName: e.zoneName, sets: e.sets.filter(s => s.done).map(s => ({ ...s })) })).filter(e => e.sets.length);
   const w = { id: A.id, date: A.date, endedAt: new Date().toISOString(), source: 'app', emphasis: A.emphasis, program: A.program, durationSec, exercises };
+  if (cleanNote(A.notes)) w.notes = cleanNote(A.notes);
   if (!w.program) delete w.program;
   w.calories = workoutCalories(w, S.settings);
   if (!exercises.length) { S.active = null; S.plan = null; persist(); keepAwake(false); ui.tab = 'home'; toast('Workout discarded — nothing was checked off.'); render(false); return; }
@@ -596,7 +640,15 @@ async function shareWorkout(id) {
 
 const ACTIONS = {
   tab: el => { ui.tab = el.dataset.v; render(false); window.scrollTo(0, 0); },
-  start: () => startWorkout(),
+  start: () => { ui.noteOpen.clear(); startWorkout(); },
+  note: el => {
+    const e = +el.dataset.e, i = +el.dataset.s, k = noteKey(e, i);
+    const st = S.active && S.active.exercises[e] && S.active.exercises[e].sets[i]; if (!st) return;
+    if (ui.noteOpen.has(k) && !cleanNote(st.note)) ui.noteOpen.delete(k); else ui.noteOpen.add(k);
+    render();
+    const ta = document.querySelector(`textarea[data-note="${k}"]`);
+    if (ta && ui.noteOpen.has(k)) { ta.focus({ preventScroll: true }); ta.setSelectionRange(ta.value.length, ta.value.length); ta.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+  },
   shuffle: () => { S.planSeed++; S.plan = null; persist(); render(); },
   day: el => { const d = el.dataset.v; S.programSel = d === nextProgramDay(S.workouts) ? null : d; S.plan = null; persist(); render(); },
   choose: el => { S.programPrefs = { ...(S.programPrefs || {}), [el.dataset.key]: el.dataset.id }; S.plan = null; persist(); render(); },
@@ -637,9 +689,9 @@ const ACTIONS = {
   'rest+': () => { const t = S.active.timer; if (t) { t.endAt += 15000; persist(); tick(); } },
   'rest-': () => { const t = S.active.timer; if (t) { t.endAt -= 15000; persist(); tick(); } },
   'rest-skip': () => { S.active.timer = null; persist(); render(); },
-  addset: el => { const ex = S.active.exercises[+el.dataset.e]; const c = structuredClone(ex.sets[ex.sets.length - 1]); c.done = false; ex.sets.push(c); persist(); render(); },
+  addset: el => { const ex = S.active.exercises[+el.dataset.e]; const c = structuredClone(ex.sets[ex.sets.length - 1]); c.done = false; delete c.note; ex.sets.push(c); persist(); render(); },
   rmset: el => { const ex = S.active.exercises[+el.dataset.e]; if (ex.sets.length > 1) ex.sets.pop(); persist(); render(); },
-  addround: el => { for (const ex of S.active.exercises) if (ex.block === el.dataset.block) { const c = structuredClone(ex.sets[ex.sets.length - 1]); c.done = false; ex.sets.push(c); } persist(); render(); },
+  addround: el => { for (const ex of S.active.exercises) if (ex.block === el.dataset.block) { const c = structuredClone(ex.sets[ex.sets.length - 1]); c.done = false; delete c.note; ex.sets.push(c); } persist(); render(); },
   rmround: el => { for (const ex of S.active.exercises) if (ex.block === el.dataset.block && ex.sets.length > 1) ex.sets.pop(); persist(); render(); },
   swap: el => swapOptions(+el.dataset.e),
   'swap-do': el => {
@@ -709,6 +761,39 @@ document.addEventListener('submit', async ev => {
     toast(r ? `Cloud sync on · ${S.workouts.length} workouts synced` : 'Signed in · will sync when you have signal');
   } catch (e) { /* message shown in the card */ }
   if (ui.tab === 'settings') render();
+});
+document.addEventListener('input', ev => {
+  const t = ev.target;
+  if (t.tagName !== 'TEXTAREA') return;
+  if (t.dataset.note && S.active) {
+    const st = S.active.exercises[+t.dataset.e] && S.active.exercises[+t.dataset.e].sets[+t.dataset.s]; if (!st) return;
+    setNote(st, t.value); persist();
+    const btn = t.closest('.card') && [...t.closest('.card').querySelectorAll(`.notebtn[data-e="${t.dataset.e}"][data-s="${t.dataset.s}"]`)][0];
+    if (btn) btn.classList.toggle('has', !!st.note);
+    return;
+  }
+  if (t.id === 'wnotes' && S.active) { const n = cleanNote(t.value); if (n) S.active.notes = t.value; else delete S.active.notes; persist(); return; }
+  if (t.id === 'snotes') {
+    const w = S.workouts.find(x => x.id === t.dataset.wid); if (!w) return;
+    const n = cleanNote(t.value); if (n) w.notes = t.value; else delete w.notes; persist(); return;
+  }
+});
+// leaving a note field trims it; an emptied set note closes back to the compact row
+document.addEventListener('focusout', ev => {
+  const t = ev.target;
+  if (!t || t.tagName !== 'TEXTAREA') return;
+  if (t.dataset.note && S.active) {
+    const st = S.active.exercises[+t.dataset.e] && S.active.exercises[+t.dataset.e].sets[+t.dataset.s]; if (!st) return;
+    setNote(st, t.value); persist();
+    if (!st.note) { ui.noteOpen.delete(t.dataset.note); if (ui.tab === 'workout') render(); }
+    else if (t.value !== st.note) t.value = st.note;
+    return;
+  }
+  if (t.id === 'wnotes' && S.active) { const n = cleanNote(t.value); if (n) S.active.notes = n; else delete S.active.notes; persist(); t.value = n; return; }
+  if (t.id === 'snotes') {
+    const w = S.workouts.find(x => x.id === t.dataset.wid); if (!w) return;
+    const n = cleanNote(t.value); if (n) w.notes = n; else delete w.notes; persist(); t.value = n; return;
+  }
 });
 // select the whole value when a field is focused so a tap + type overwrites it (handy mid-workout)
 document.addEventListener('focusin', ev => { const t = ev.target; if (t.classList && t.classList.contains('inp') && t.tagName === 'INPUT' && !t.closest('#cloudForm')) setTimeout(() => { try { t.select(); } catch (e) { } }, 0); });
