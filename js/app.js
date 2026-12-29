@@ -7,7 +7,7 @@ import { parseFitbodCSV } from './csv.js';
 import { PROGRAM, nextProgramDay, buildProgramDay, swapInProgram, programAlternatives } from './program.js';
 import { buildShareText, dayLabel, setsText } from './share.js';
 import * as store from './store.js';
-import { ACTIVITY_TYPES, ACTIVITY_ICONS, validateActivityForm, formFromActivity, normalizeActivity, sortActivitiesNewest, buildActivityShareText } from './activities.js';
+import { formatActivityDuration, ACTIVITY_TYPES, ACTIVITY_ICONS, validateActivityForm, formFromActivity, normalizeActivity, sortActivitiesNewest, buildActivityShareText } from './activities.js';
 import { createCloud } from './cloud.js';
 
 let S = store.load();
@@ -432,13 +432,13 @@ function adoptActivities() {
   }
   S.activities = S.activities.map(normalizeActivity);
 }
-const blankActForm = () => ({ type: '', name: '', day: localDayKey(now()), durationMin: '', calories: '', avgHr: '', effort: '', notes: '' });
+const blankActForm = () => ({ type: '', name: '', day: localDayKey(now()), durationMin: '', hours: '', minutes: '', calories: '', avgHr: '', effort: '', notes: '' });
 function actForm() { if (!ui.actForm) ui.actForm = blankActForm(); return ui.actForm; }
 const actIcon = a => ACTIVITY_ICONS[a.type] || '🏅';
 function actDateLabel(a) { return new Date(a.day + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }); }
 function actStats(a) {
   const b = [];
-  if (a.durationMin != null) b.push(fmtNum(a.durationMin) + ' min');
+  if (a.durationMin != null) b.push(formatActivityDuration(a.durationMin));
   if (a.calories != null) b.push(fmtNum(a.calories) + ' kcal');
   if (a.avgHr != null) b.push('♥ ' + fmtNum(a.avgHr) + ' bpm');
   if (a.effort != null) b.push('effort ' + a.effort + '/10');
@@ -452,8 +452,11 @@ function actFormHtml() {
     + (err.type ? '<em class="acterr">' + esc(err.type) + '</em>' : '')
     + (f.type === 'Other' ? '<label class="actf"><span>Activity name</span><input class="inp actinp acttext" id="act-name" data-actf="name" type="text" maxlength="60" placeholder="e.g. Snowshoeing" value="' + esc(f.name) + '">' + (err.name ? '<em class="acterr">' + esc(err.name) + '</em>' : '') + '</label>' : '')
     + '<label class="actf"><span>Date</span><input class="inp actinp acttext" id="act-day" data-actf="day" type="date" value="' + esc(f.day) + '">' + (err.day ? '<em class="acterr">' + esc(err.day) + '</em>' : '') + '</label>'
-    + '<div class="actgrid">' + num('durationMin', 'Time', 'numeric', 'min') + num('calories', 'Active calories', 'numeric', 'kcal', 'optional') + '</div>'
-    + '<div class="actgrid">' + num('avgHr', 'Avg heart rate', 'numeric', 'bpm', 'optional') + '<div></div></div>'
+    + '<div class="actf" id="actTime" role="group" aria-labelledby="actTimeLabel"><span id="actTimeLabel">Time</span><div class="actgrid">'
+    + '<label class="actf"><span>Hours</span><input class="inp actinp" id="act-hours" data-actf="hours" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="0" value="' + esc(f.hours) + '"></label>'
+    + '<label class="actf"><span>Minutes</span><input class="inp actinp" id="act-minutes" data-actf="minutes" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="0" value="' + esc(f.minutes) + '"></label>'
+    + '</div>' + (err.durationMin ? '<em class="acterr">' + esc(err.durationMin) + '</em>' : '') + '</div>'
+    + '<div class="actgrid">' + num('calories', 'Active calories', 'numeric', 'kcal', 'optional') + num('avgHr', 'Avg heart rate', 'numeric', 'bpm', 'optional') + '</div>'
     + '<div class="actf"><span>Effort <i>1–10, optional</i></span><div class="effort" id="actEffort">' + [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => '<button type="button" class="' + (String(f.effort) === String(n) ? 'on' : '') + '" data-act="act-effort" data-v="' + n + '" aria-label="Effort ' + n + '">' + n + '</button>').join('') + '</div></div>'
     + '<label class="actf"><span>Notes <i>optional</i></span><textarea class="noteinput" id="act-notes" data-actf="notes" rows="2" maxlength="1000" placeholder="How did it go?">' + esc(f.notes) + '</textarea></label>'
     + '<button class="btn-primary start actsave" id="actSave" data-act="act-save">' + (editing ? 'Save changes' : 'Save activity') + '</button>'
@@ -474,6 +477,8 @@ function viewActivities() {
 let actFormResetting = false;
 function saveActivity() {
   const f = actForm();
+  // Save exactly what is visible in the current form.
+  for (const el of document.querySelectorAll('#actForm [data-actf]')) f[el.dataset.actf] = el.value;
   const r = validateActivityForm(f, { id: ui.actEditId || undefined, now: now() });
   if (!r.ok) { ui.actErrors = r.errors; render(); toast(Object.values(r.errors)[0]); return; }
   const list = acts();
@@ -525,9 +530,16 @@ function restoreNoteFocus(f) {
   el.focus({ preventScroll: true });
   try { el.setSelectionRange(f.start, f.end); } catch (e) { }
 }
+let restoringActivityFocus = false;
 function render(keepScroll = true) {
   const y = window.scrollY;
   const noteFocus = captureNoteFocus();
+  const active = document.activeElement;
+  let activityFocus = null;
+  if (ui.tab === 'activities' && active && active.id && active.dataset && active.dataset.actf) {
+    activityFocus = { id: active.id, form: ui.actForm, start: null, end: null, direction: null };
+    try { activityFocus.start = active.selectionStart; activityFocus.end = active.selectionEnd; activityFocus.direction = active.selectionDirection; } catch (e) { }
+  }
   const views = { home: viewHome, workout: viewWorkout, summary: viewSummary, history: viewHistory, activities: viewActivities, settings: viewSettings };
   if (ui.tab === 'workout' && !S.active) ui.tab = 'home';
   $('#app').innerHTML = (views[ui.tab] || viewHome)();
@@ -535,6 +547,16 @@ function render(keepScroll = true) {
   $('#tabs').classList.toggle('hidden', ui.tab === 'summary');
   if (keepScroll) window.scrollTo(0, y);
   restoreNoteFocus(noteFocus);
+  if (activityFocus && ui.tab === 'activities' && ui.actForm === activityFocus.form) {
+    const el = document.getElementById(activityFocus.id);
+    if (el) {
+      restoringActivityFocus = true;
+      try {
+        el.focus({ preventScroll: true });
+        if (activityFocus.start != null) el.setSelectionRange(activityFocus.start, activityFocus.end, activityFocus.direction || 'none');
+      } catch (e) { } finally { restoringActivityFocus = false; }
+    }
+  }
   tick();
   if (ui.tab === 'workout') requestAnimationFrame(revealNext);
 }
@@ -725,7 +747,7 @@ async function shareWorkout(id) {
 
 const ACTIONS = {
   tab: el => { ui.tab = el.dataset.v; render(false); window.scrollTo(0, 0); },
-  'act-type': el => { const f = actForm(); f.type = el.dataset.v; if (ui.actErrors) delete ui.actErrors.type; render(); if (f.type === 'Other') { const n = $('#act-name'); if (n) n.focus({ preventScroll: true }); } },
+  'act-type': el => { const f = actForm(); f.type = el.dataset.v; if ($('#toast').textContent === 'Pick an activity.') $('#toast').classList.add('hidden'); if (ui.actErrors) delete ui.actErrors.type; render(); if (f.type === 'Other') { const n = $('#act-name'); if (n) n.focus({ preventScroll: true }); } },
   'act-effort': el => { const f = actForm(); f.effort = String(f.effort) === el.dataset.v ? '' : el.dataset.v; render(); },
   'act-save': () => saveActivity(),
   'act-cancel': () => { ui.actForm = blankActForm(); ui.actEditId = null; ui.actErrors = null; render(); },
@@ -858,7 +880,7 @@ document.addEventListener('submit', async ev => {
 });
 document.addEventListener('input', ev => {
   const t = ev.target;
-  if (t.dataset && t.dataset.actf && t.isConnected && !actFormResetting) { actForm()[t.dataset.actf] = t.value; if (ui.actErrors) delete ui.actErrors[t.dataset.actf]; return; }
+  if (t.dataset && t.dataset.actf && t.isConnected && !actFormResetting) { actForm()[t.dataset.actf] = t.value; if (ui.actErrors) delete ui.actErrors[(t.dataset.actf === 'hours' || t.dataset.actf === 'minutes') ? 'durationMin' : t.dataset.actf]; return; }
   if (t.tagName !== 'TEXTAREA') return;
   if (t.dataset.note && S.active) {
     const st = S.active.exercises[+t.dataset.e] && S.active.exercises[+t.dataset.e].sets[+t.dataset.s]; if (!st) return;
@@ -891,7 +913,27 @@ document.addEventListener('focusout', ev => {
   }
 });
 // select the whole value when a field is focused so a tap + type overwrites it (handy mid-workout)
-document.addEventListener('focusin', ev => { const t = ev.target; if (t.classList && t.classList.contains('inp') && t.tagName === 'INPUT' && !t.closest('#cloudForm')) setTimeout(() => { try { t.select(); } catch (e) { } }, 0); });
+document.addEventListener('focusin', ev => {
+  const t = ev.target;
+  if (!t.classList || !t.classList.contains('inp') || t.tagName !== 'INPUT' || t.closest('#cloudForm')) return;
+  if (t.dataset && t.dataset.actf) {
+    if (restoringActivityFocus) return;
+    // A delayed select must not select digits typed since focusing: the next key would replace them.
+    const original = t.value;
+    let changed = false;
+    const mark = () => { changed = true; };
+    t.addEventListener('beforeinput', mark);
+    t.addEventListener('input', mark);
+    setTimeout(() => {
+      t.removeEventListener('beforeinput', mark);
+      t.removeEventListener('input', mark);
+      if (changed || !t.isConnected || document.activeElement !== t || t.value !== original) return;
+      try { t.select(); } catch (e) { }
+    }, 0);
+    return;
+  }
+  setTimeout(() => { try { t.select(); } catch (e) { } }, 0);
+});
 $('#sheet').addEventListener('click', ev => { if (ev.target.id === 'sheet') closeSheet(); });
 
 const THEMES = [

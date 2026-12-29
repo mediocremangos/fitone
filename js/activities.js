@@ -13,7 +13,7 @@ import { localDayKey } from './engine.js';
 export const ACTIVITY_SOURCE = 'activity';
 export const ACTIVITY_TYPES = ['Dirt biking', 'Downhill skiing', 'Outdoor walk', 'Hiking', 'Swimming', 'Biking', 'Snowmobiling', 'Kayaking', 'Other'];
 export const ACTIVITY_ICONS = {
-  'Dirt biking': '🏍', 'Downhill skiing': '⛷', 'Outdoor walk': '🚶', 'Hiking': '🥾', 'Swimming': '🏊',
+  'Dirt biking': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 1 64 43.5" width="1.35em" height="1em" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" style="display:block;margin:auto"><circle cx="13" cy="32.5" r="8.3" stroke-width="2.8"/><path d="M21.8 32.5L23.6 32.5M20.62 36.9L22.18 37.8M17.4 40.12L18.3 41.68M13 41.3L13 43.1M8.6 40.12L7.7 41.68M5.38 36.9L3.82 37.8M4.2 32.5L2.4 32.5M5.38 28.1L3.82 27.2M8.6 24.88L7.7 23.32M13 23.7L13 21.9M17.4 24.88L18.3 23.32M20.62 28.1L22.18 27.2" stroke-width="2.6" stroke-linecap="butt"/><circle cx="50" cy="32.5" r="8.3" stroke-width="2.8"/><path d="M58.8 32.5L60.6 32.5M57.62 36.9L59.18 37.8M54.4 40.12L55.3 41.68M50 41.3L50 43.1M45.6 40.12L44.7 41.68M42.38 36.9L40.82 37.8M41.2 32.5L39.4 32.5M42.38 28.1L40.82 27.2M45.6 24.88L44.7 23.32M50 23.7L50 21.9M54.4 24.88L55.3 23.32M57.62 28.1L59.18 27.2" stroke-width="2.6" stroke-linecap="butt"/><path fill="currentColor" fill-rule="evenodd" stroke="none" d="M1.5 11.8c9.5 2 18.5 3.2 27.5 3l8.5-6.3 7 2.3-4.7 10.5-6.8 5.4 2.2 3.2-2.4 6.3H25l-2-4.2 1-3.2-5.3-7.3c-5.5-3-11-4.1-17.2-4.8zm26.5 7.5 1.8 3.7 4.3-.2 4.4-5.6z"/><path d="M50 32.5 42.5 7.5 41 3.5"/><path d="M35 4h11"/><path d="M40.5 17.2c6-2.2 13.5-1.8 21.5 1.5" stroke-width="3.2"/><path d="M13 32.5h12"/></svg>', 'Downhill skiing': '⛷', 'Outdoor walk': '🚶', 'Hiking': '🥾', 'Swimming': '🏊',
   'Biking': '🚴', 'Snowmobiling': '🛷', 'Kayaking': '🛶', 'Other': '➕',
 };
 
@@ -51,6 +51,24 @@ export function normalizeActivity(a) {
   };
 }
 
+/** Split a stored total into the two form fields. */
+export function splitActivityDuration(total) {
+  if (total == null || total === '') return { hours: '', minutes: '' };
+  const n = Number(total);
+  if (!isFinite(n) || n < 0) return { hours: '', minutes: '' };
+  const hours = Math.floor(n / 60);
+  const minutes = Math.round((n - hours * 60) * 10) / 10;
+  return { hours: String(hours), minutes: String(minutes) };
+}
+
+/** 185 -> "3 h 05 min", 45 -> "45 min". */
+export function formatActivityDuration(total) {
+  const n = Number(total);
+  if (n < 60) return String(Math.round(n * 10) / 10) + ' min';
+  const { hours, minutes } = splitActivityDuration(n);
+  return hours + ' h ' + (Number(minutes) < 10 ? '0' : '') + minutes + ' min';
+}
+
 /** Validate form values. Returns { ok, errors: {field: msg}, activity } */
 export function validateActivityForm(f, { id, now = new Date() } = {}) {
   const errors = {};
@@ -60,8 +78,21 @@ export function validateActivityForm(f, { id, now = new Date() } = {}) {
   if (type === 'Other' && !custom) errors.name = 'Name the activity.';
   const day = String(f.day || '').trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || isNaN(new Date(day + 'T12:00:00'))) errors.day = 'Pick a date.';
-  const dur = numOrNull(f.durationMin);
-  if (dur == null || dur <= 0 || dur > 24 * 60) errors.durationMin = 'Enter the minutes (1–1440).';
+  let dur = numOrNull(f.durationMin);
+  const split = 'hours' in f || 'minutes' in f;
+  if (split) {
+    const hs = String(f.hours ?? '').trim(), ms = String(f.minutes ?? '').trim();
+    const h = hs === '' ? 0 : Number(hs), m = ms === '' ? 0 : Number(ms);
+    dur = h * 60 + m;
+    const unchanged = f.originalDurationMin != null && hs === splitActivityDuration(f.originalDurationMin).hours && ms === splitActivityDuration(f.originalDurationMin).minutes;
+    if (!unchanged) {
+      if (hs !== '' && !/^\d+$/.test(hs)) errors.durationMin = 'Enter hours as a whole number, 0 or more.';
+      else if (ms !== '' && !/^(\d+(\.\d*)?|\.\d+)$/.test(ms)) errors.durationMin = 'Enter minutes from 0 to 59.';
+      else if (m > 59) errors.durationMin = 'Minutes must be between 0 and 59. For longer times, add to Hours.';
+      else if (dur <= 0 || Math.round(dur * 10) <= 0) errors.durationMin = 'Enter a time greater than 0.';
+      else if (dur > 24 * 60) errors.durationMin = 'Enter a time of 24 hours or less.';
+    } else dur = Number(f.originalDurationMin);
+  } else if (dur == null || dur <= 0 || dur > 24 * 60) errors.durationMin = 'Enter the minutes (1–1440).';
   const cal = numOrNull(f.calories);
   if (f.calories !== '' && f.calories != null && (cal == null || cal < 0 || cal > 20000)) errors.calories = 'Calories look off.';
   const hr = numOrNull(f.avgHr);
@@ -80,7 +111,7 @@ export function validateActivityForm(f, { id, now = new Date() } = {}) {
 
 export function formFromActivity(a) {
   const n = normalizeActivity(a);
-  return { type: n.type, name: n.type === 'Other' ? n.name : '', day: n.day, durationMin: n.durationMin ?? '', calories: n.calories ?? '', avgHr: n.avgHr ?? '', effort: n.effort ?? '', notes: n.notes };
+  return { type: n.type, name: n.type === 'Other' ? n.name : '', day: n.day, durationMin: n.durationMin ?? '', ...splitActivityDuration(n.durationMin), originalDurationMin: n.durationMin, calories: n.calories ?? '', avgHr: n.avgHr ?? '', effort: n.effort ?? '', notes: n.notes };
 }
 
 /** Local activity -> fitmax_workouts row. */
@@ -126,7 +157,7 @@ export function buildActivityShareText(a) {
   const n = normalizeActivity(a);
   const d = new Date(n.date);
   const bits = [];
-  if (n.durationMin != null) bits.push(n.durationMin + ' min');
+  if (n.durationMin != null) bits.push(formatActivityDuration(n.durationMin));
   if (n.calories != null) bits.push(n.calories + ' active kcal');
   if (n.avgHr != null) bits.push('avg HR ' + n.avgHr);
   if (n.effort != null) bits.push('effort ' + n.effort + '/10');
