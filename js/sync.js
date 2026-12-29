@@ -9,6 +9,7 @@
 // newest updated_at wins) -> push (idempotent upserts by stable id; failures simply stay dirty = retry queue).
 import { localDayKey } from './engine.js';
 import { PROGRAM } from './program.js';
+import { isActivity, isActivityRow, toActivityRow, fromActivityRow, normalizeActivity } from './activities.js';
 
 export const META_KEY = 'fitmax.sync.v1';
 export const TABLES = { w: 'fitmax_workouts', b: 'fitmax_bodyweight', s: 'fitmax_state' };
@@ -100,6 +101,7 @@ export function fromStateRow(r) { return { settings: r.settings || {}, programPr
 export function localRecords(S) {
   const out = new Map();
   for (const w of S.workouts || []) if (w && w.id) out.set('w:' + w.id, w);
+  for (const a of S.activities || []) if (a && a.id) out.set('w:' + a.id, a);   // activities share fitmax_workouts
   for (const e of S.weightLog || []) if (e && e.date && isNum(Number(e.lb))) out.set('b:' + weightId(e), e);
   out.set('s:me', { settings: S.settings || {}, programPrefs: S.programPrefs || {} });
   return out;
@@ -156,7 +158,7 @@ export class SyncEngine {
   markDeleted(kind, obj) {
     const m = this.meta; if (!m.userId) return;              // never signed in: nothing in the cloud to delete
     const mod = this.now(), uid = m.userId;
-    const row = kind === 'w' ? toWorkoutRow(obj, uid, mod, true) : toWeightRow(obj, uid, mod, true);
+    const row = kind === 'w' ? (isActivity(obj) ? toActivityRow(obj, uid, mod, true) : toWorkoutRow(obj, uid, mod, true)) : toWeightRow(obj, uid, mod, true);
     const key = kind + ':' + row.id;
     m.tomb[key] = { mod: iso(mod), row };
     delete m.recs[key];
@@ -213,9 +215,24 @@ export class SyncEngine {
       m.recs[key] = { fp: fingerprint(now), mod: rowMod, dirty: false, base: false };
       return 1;
     }
-    const list = k === 'w' ? [...(S.workouts || [])] : [...(S.weightLog || [])];
+    if (k === 'w') {
+      // Activity rows (source 'activity') go to state.activities; everything else stays a workout.
+      const actIds = new Set((S.activities || []).map(a => String(a.id)));
+      const isAct = r => isActivityRow(r) || (r.deleted && actIds.has(String(r.id)));
+      const aRows = rows.filter(isAct), wRows = rows.filter(r => !isAct(r));
+      let n = 0;
+      if (wRows.length) n += this.mergeList('w', wRows, 'workouts');
+      if (aRows.length) n += this.mergeList('w', aRows, 'activities');
+      return n;
+    }
+    return this.mergeList(k, rows, 'weightLog');
+  }
+
+  mergeList(k, rows, field) {
+    const m = this.meta, S = this.getState();
+    const list = [...(S[field] || [])];
     const idOf = k === 'w' ? (x => String(x.id)) : weightId;
-    const from = k === 'w' ? fromWorkoutRow : fromWeightRow;
+    const from = field === 'activities' ? fromActivityRow : k === 'w' ? fromWorkoutRow : fromWeightRow;
     const idx = new Map(list.map((x, i) => [idOf(x), i]));
     let changed = 0; const drop = new Set();
     for (const r of rows) {
@@ -241,9 +258,10 @@ export class SyncEngine {
       changed++;
     }
     if (!changed) return 0;
-    const out = list.filter(x => !drop.has(idOf(x)));
+    let out = list.filter(x => !drop.has(idOf(x)));
     out.sort((a, b) => new Date(a.date) - new Date(b.date));
-    this.apply(k === 'w' ? { workouts: out } : { weightLog: out });
+    if (field === 'activities') out = out.map(normalizeActivity);
+    this.apply({ [field]: out });
     return changed;
   }
 
@@ -255,7 +273,7 @@ export class SyncEngine {
       for (const [key, rec] of Object.entries(m.recs)) {
         if (!rec.dirty || key[0] !== k) continue;
         const obj = recs.get(key); if (!obj) continue;
-        rows.push(k === 'w' ? toWorkoutRow(obj, uid, rec.mod) : k === 'b' ? toWeightRow(obj, uid, rec.mod) : toStateRow(obj, uid, rec.mod));
+        rows.push(k === 'w' ? (isActivity(obj) ? toActivityRow(obj, uid, rec.mod) : toWorkoutRow(obj, uid, rec.mod)) : k === 'b' ? toWeightRow(obj, uid, rec.mod) : toStateRow(obj, uid, rec.mod));
         sent.push({ key, fp: rec.fp });
       }
       for (const [key, tb] of Object.entries(m.tomb)) if (key[0] === k) { rows.push({ ...tb.row, user_id: uid }); sent.push({ key, tomb: tb.mod }); }

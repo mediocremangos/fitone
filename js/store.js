@@ -12,7 +12,7 @@ export function useStorage(s) { storage = s; }
 export function emptyState() {
   return {
     version: 1, settings: { ...DEFAULT_SETTINGS }, workouts: [], plan: null, active: null, summaryId: null,
-    seeded: false, weightLog: [], lastBackup: null, planSeed: 0, programPrefs: {}, programSel: null, created: new Date().toISOString(),
+    seeded: false, weightLog: [], activities: [], lastBackup: null, planSeed: 0, programPrefs: {}, programSel: null, created: new Date().toISOString(),
   };
 }
 
@@ -34,6 +34,7 @@ export function exportBackup(state) {
   return JSON.stringify({
     format: BACKUP_FORMAT, version: 1, exportedAt: new Date().toISOString(),
     settings: state.settings, workouts: state.workouts, weightLog: state.weightLog, programPrefs: state.programPrefs,
+    activities: state.activities || [],
   }, null, 1);
 }
 
@@ -42,7 +43,7 @@ export function parseBackup(text) {
   try {
     const b = JSON.parse(text);
     if (b.format !== BACKUP_FORMAT || !Array.isArray(b.workouts)) return { ok: false, error: 'Not a FitMax backup file.' };
-    return { ok: true, workouts: b.workouts, settings: b.settings || {}, weightLog: b.weightLog || [], programPrefs: b.programPrefs || {} };
+    return { ok: true, workouts: b.workouts, settings: b.settings || {}, weightLog: b.weightLog || [], programPrefs: b.programPrefs || {}, activities: Array.isArray(b.activities) ? b.activities : null };
   } catch (e) { return { ok: false, error: 'Could not read file: ' + e.message }; }
 }
 

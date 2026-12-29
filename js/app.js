@@ -7,6 +7,7 @@ import { parseFitbodCSV } from './csv.js';
 import { PROGRAM, nextProgramDay, buildProgramDay, swapInProgram, programAlternatives } from './program.js';
 import { buildShareText, dayLabel, setsText } from './share.js';
 import * as store from './store.js';
+import { ACTIVITY_TYPES, ACTIVITY_ICONS, validateActivityForm, formFromActivity, normalizeActivity, sortActivitiesNewest, buildActivityShareText } from './activities.js';
 import { createCloud } from './cloud.js';
 
 let S = store.load();
@@ -177,7 +178,7 @@ function weightCard() {
 
 // ------------------------------------------------------------------ views
 function tabsHtml() {
-  const t = [['home', '⌂', 'Today'], ...(S.active ? [['workout', '🏋', 'Workout']] : []), ['history', '▤', 'History'], ['settings', '⚙', 'Settings']];
+  const t = [['home', '⌂', 'Today'], ...(S.active ? [['workout', '🏋', 'Workout']] : []), ['history', '▤', 'History'], ['activities', '⛰', 'Activities'], ['settings', '⚙', 'Settings']];
   return t.map(([id, g, l]) => `<button data-act="tab" data-v="${id}" class="${ui.tab === id ? 'on' : ''}"><span class="g">${g}</span>${l}</button>`).join('');
 }
 
@@ -389,6 +390,8 @@ function viewHistory() {
       ${cleanNote(w.notes) ? `<div class="wnote"><b>Workout notes:</b> ${esc(w.notes)}</div>` : ''}
       <div class="row" style="margin-top:8px"><button data-act="share" data-id="${esc(w.id)}" class="sharebtn">⬆ Share</button><button class="btn-danger" data-act="delw" data-id="${esc(w.id)}">Delete</button></div></div></details>`;
   }).join('') + (ws.length > 60 ? `<div class="sub" style="padding-top:8px">Showing latest 60 of ${ws.length}.</div>` : '') : '<div class="empty">No workouts yet. Hit Start Workout!</div>'}</div>`;
+  const al = sortActivitiesNewest(S.activities || []);
+  if (al.length) h += '<h2>Activities</h2><div class="card" id="histActs">' + al.slice(0, 30).map(a => actItemHtml(a, false)).join('') + '<div class="sub" style="padding-top:6px">One-off activities don\'t count toward workout totals or progression. <button class="link" data-act="tab" data-v="activities">Open Activities</button></div></div>';
   return h;
 }
 
@@ -414,6 +417,88 @@ function viewSettings() {
     ${lastImport ? `<div class="sub importres ${lastImport.ok ? '' : 'cloud-err'}" id="importResult" style="margin-top:10px">${esc(lastImport.msg)}</div>` : ''}
     <div style="margin-top:14px"><button class="btn-danger" data-act="reset">Erase all data</button></div></div>
   <div class="sub" style="text-align:center">FitMax · ${S.workouts.length} workouts stored</div>`;
+}
+
+
+// ------------------------------------------------------------------ activities (one-off non-gym sessions)
+const acts = () => Array.isArray(S.activities) ? S.activities : (S.activities = []);
+/** Move any activity rows that an older app version stored among workouts into S.activities. */
+function adoptActivities() {
+  if (!Array.isArray(S.activities)) S.activities = [];
+  const stray = (S.workouts || []).filter(w => w && (w.source === 'activity' || w.kind === 'activity'));
+  if (stray.length) {
+    S.workouts = S.workouts.filter(w => !(w && (w.source === 'activity' || w.kind === 'activity')));
+    for (const w of stray) if (!S.activities.some(a => a.id === w.id)) S.activities.push(normalizeActivity(w.activity && typeof w.activity === 'object' ? { ...w.activity, id: w.id, notes: w.notes } : w));
+  }
+  S.activities = S.activities.map(normalizeActivity);
+}
+const blankActForm = () => ({ type: '', name: '', day: localDayKey(now()), durationMin: '', calories: '', avgHr: '', effort: '', notes: '' });
+function actForm() { if (!ui.actForm) ui.actForm = blankActForm(); return ui.actForm; }
+const actIcon = a => ACTIVITY_ICONS[a.type] || '🏅';
+function actDateLabel(a) { return new Date(a.day + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }); }
+function actStats(a) {
+  const b = [];
+  if (a.durationMin != null) b.push(fmtNum(a.durationMin) + ' min');
+  if (a.calories != null) b.push(fmtNum(a.calories) + ' kcal');
+  if (a.avgHr != null) b.push('♥ ' + fmtNum(a.avgHr) + ' bpm');
+  if (a.effort != null) b.push('effort ' + a.effort + '/10');
+  return b.join(' · ');
+}
+function actFormHtml() {
+  const f = actForm(), err = ui.actErrors || {}, editing = !!ui.actEditId;
+  const num = (k, label, mode, ph, opt = '') => '<label class="actf"><span>' + label + (opt ? ' <i>' + opt + '</i>' : '') + '</span><input class="inp actinp" id="act-' + k + '" data-actf="' + k + '" type="text" inputmode="' + mode + '" autocomplete="off" placeholder="' + ph + '" value="' + esc(f[k]) + '">' + (err[k] ? '<em class="acterr">' + esc(err[k]) + '</em>' : '') + '</label>';
+  return '<div class="card actform" id="actForm"><div class="row spread"><b>' + (editing ? 'Edit activity' : 'Log an activity') + '</b><span class="sub">from your Apple Watch</span></div>'
+    + '<div class="acttypes" id="actTypes">' + ACTIVITY_TYPES.map(t => '<button type="button" class="acttype ' + (f.type === t ? 'on' : '') + '" data-act="act-type" data-v="' + esc(t) + '" aria-pressed="' + (f.type === t) + '"><span>' + ACTIVITY_ICONS[t] + '</span>' + esc(t) + '</button>').join('') + '</div>'
+    + (err.type ? '<em class="acterr">' + esc(err.type) + '</em>' : '')
+    + (f.type === 'Other' ? '<label class="actf"><span>Activity name</span><input class="inp actinp acttext" id="act-name" data-actf="name" type="text" maxlength="60" placeholder="e.g. Snowshoeing" value="' + esc(f.name) + '">' + (err.name ? '<em class="acterr">' + esc(err.name) + '</em>' : '') + '</label>' : '')
+    + '<label class="actf"><span>Date</span><input class="inp actinp acttext" id="act-day" data-actf="day" type="date" value="' + esc(f.day) + '">' + (err.day ? '<em class="acterr">' + esc(err.day) + '</em>' : '') + '</label>'
+    + '<div class="actgrid">' + num('durationMin', 'Time', 'numeric', 'min') + num('calories', 'Active calories', 'numeric', 'kcal', 'optional') + '</div>'
+    + '<div class="actgrid">' + num('avgHr', 'Avg heart rate', 'numeric', 'bpm', 'optional') + '<div></div></div>'
+    + '<div class="actf"><span>Effort <i>1–10, optional</i></span><div class="effort" id="actEffort">' + [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => '<button type="button" class="' + (String(f.effort) === String(n) ? 'on' : '') + '" data-act="act-effort" data-v="' + n + '" aria-label="Effort ' + n + '">' + n + '</button>').join('') + '</div></div>'
+    + '<label class="actf"><span>Notes <i>optional</i></span><textarea class="noteinput" id="act-notes" data-actf="notes" rows="2" maxlength="1000" placeholder="How did it go?">' + esc(f.notes) + '</textarea></label>'
+    + '<button class="btn-primary start actsave" id="actSave" data-act="act-save">' + (editing ? 'Save changes' : 'Save activity') + '</button>'
+    + (editing ? '<button class="opt" data-act="act-cancel">Cancel edit</button>' : '') + '</div>';
+}
+function actItemHtml(a, withActions = true) {
+  return '<div class="actitem" data-id="' + esc(a.id) + '"><div class="actic">' + actIcon(a) + '</div><div class="actbody"><div class="row spread"><b>' + esc(a.name) + '</b><span class="sub">' + esc(actDateLabel(a)) + '</span></div>'
+    + '<div class="sub">' + esc(actStats(a)) + '</div>' + (a.notes ? '<div class="actnote">' + esc(a.notes) + '</div>' : '')
+    + (withActions ? '<div class="row actbtns"><button data-act="act-edit" data-id="' + esc(a.id) + '">Edit</button><button data-act="act-share" data-id="' + esc(a.id) + '" class="sharebtn">⬆ Share</button><button class="btn-danger" data-act="act-del" data-id="' + esc(a.id) + '">Delete</button></div>' : '') + '</div></div>';
+}
+function viewActivities() {
+  const list = sortActivitiesNewest(acts());
+  return '<h1>Activities</h1><div class="sub">Dirt biking, skiing, walks, swimming and anything active outside the gym. Saved here and synced for Arnold.</div>'
+    + actFormHtml()
+    + '<h2>Logged activities' + (list.length ? ' <span class="sub">(' + list.length + ')</span>' : '') + '</h2>'
+    + '<div class="card" id="actList">' + (list.length ? list.map(a => actItemHtml(a)).join('') : '<div class="empty">No activities yet. Log one above.</div>') + '</div>';
+}
+let actFormResetting = false;
+function saveActivity() {
+  const f = actForm();
+  const r = validateActivityForm(f, { id: ui.actEditId || undefined, now: now() });
+  if (!r.ok) { ui.actErrors = r.errors; render(); toast(Object.values(r.errors)[0]); return; }
+  const list = acts();
+  if (ui.actEditId) { const i = list.findIndex(a => a.id === ui.actEditId); if (i >= 0) list[i] = r.activity; else list.push(r.activity); }
+  else list.push(r.activity);
+  const editing = !!ui.actEditId;
+  // iOS fires change/blur on the old field while the re-render removes it; ignore those so they can't refill the cleared form
+  actFormResetting = true;
+  ui.actForm = blankActForm(); ui.actEditId = null; ui.actErrors = null;
+  persist(); render(false);
+  setTimeout(() => { actFormResetting = false; }, 0); window.scrollTo(0, 0);
+  toast(editing ? 'Activity updated' : 'Activity saved');
+}
+async function shareActivity(id) {
+  const a = acts().find(x => x.id === id); if (!a) return;
+  const text = buildActivityShareText(a);
+  window.__lastShare = text;
+  if (navigator.share) {
+    try { await navigator.share({ title: 'FitMax activity', text }); return 'shared'; }
+    catch (e) { if (e && e.name === 'AbortError') return 'cancelled'; }
+  }
+  let ok = false;
+  try { if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(text); ok = true; } } catch (e) { }
+  toast(ok ? 'Copied' : 'Could not copy');
+  return ok ? 'copied' : 'failed';
 }
 
 // ------------------------------------------------------------------ render
@@ -443,7 +528,7 @@ function restoreNoteFocus(f) {
 function render(keepScroll = true) {
   const y = window.scrollY;
   const noteFocus = captureNoteFocus();
-  const views = { home: viewHome, workout: viewWorkout, summary: viewSummary, history: viewHistory, settings: viewSettings };
+  const views = { home: viewHome, workout: viewWorkout, summary: viewSummary, history: viewHistory, activities: viewActivities, settings: viewSettings };
   if (ui.tab === 'workout' && !S.active) ui.tab = 'home';
   $('#app').innerHTML = (views[ui.tab] || viewHome)();
   $('#tabs').innerHTML = ui.tab === 'summary' ? '' : tabsHtml();
@@ -640,6 +725,14 @@ async function shareWorkout(id) {
 
 const ACTIONS = {
   tab: el => { ui.tab = el.dataset.v; render(false); window.scrollTo(0, 0); },
+  'act-type': el => { const f = actForm(); f.type = el.dataset.v; if (ui.actErrors) delete ui.actErrors.type; render(); if (f.type === 'Other') { const n = $('#act-name'); if (n) n.focus({ preventScroll: true }); } },
+  'act-effort': el => { const f = actForm(); f.effort = String(f.effort) === el.dataset.v ? '' : el.dataset.v; render(); },
+  'act-save': () => saveActivity(),
+  'act-cancel': () => { ui.actForm = blankActForm(); ui.actEditId = null; ui.actErrors = null; render(); },
+  'act-edit': el => { const a = acts().find(x => x.id === el.dataset.id); if (!a) return; ui.actForm = formFromActivity(a); ui.actEditId = a.id; ui.actErrors = null; ui.tab = 'activities'; render(false); window.scrollTo(0, 0); },
+  'act-share': el => shareActivity(el.dataset.id),
+  'act-del': el => sheet('<h3>Delete this activity?</h3><div class="sub">It will be removed from Activities and from the cloud copy Arnold sees.</div><button class="opt btn-danger" data-act="act-del-do" data-id="' + esc(el.dataset.id) + '">Delete</button><button class="opt" data-act="close">Cancel</button>'),
+  'act-del-do': el => { const gone = acts().find(a => a.id === el.dataset.id); if (gone && cloud) cloud.markDeleted('w', gone); S.activities = acts().filter(a => a.id !== el.dataset.id); if (ui.actEditId === el.dataset.id) { ui.actEditId = null; ui.actForm = blankActForm(); } persist(); closeSheet(); render(); toast('Activity deleted'); },
   start: () => { ui.noteOpen.clear(); startWorkout(); },
   note: el => {
     const e = +el.dataset.e, i = +el.dataset.s, k = noteKey(e, i);
@@ -722,6 +815,7 @@ document.addEventListener('click', ev => {
 document.addEventListener('change', async ev => {
   const t = ev.target;
   if (t.id === 'histSel') { ui.histEx = t.value; render(); return; }
+  if (t.dataset && t.dataset.actf && t.isConnected && !actFormResetting) { actForm()[t.dataset.actf] = t.value; return; }
   if (t.id === 'fileCsv' && t.files[0]) {
     const file = t.files[0]; pickerOpen = false; pendingRender = false;
     try { importCsv(await readFile(file), 'Fitbod CSV'); }
@@ -734,7 +828,7 @@ document.addEventListener('change', async ev => {
     try { text = await readFile(t.files[0]); } catch (e) { toast('Could not read that backup file. Try again.'); t.value = ''; return; }
     const b = store.parseBackup(text);
     if (!b.ok) { toast(b.error); return; }
-    S.settings = { ...DEFAULT_SETTINGS, ...b.settings }; S.workouts = []; store.mergeWorkouts(S, b.workouts); S.weightLog = b.weightLog; S.programPrefs = b.programPrefs || {}; S.plan = null; S.seeded = true; persist();
+    S.settings = { ...DEFAULT_SETTINGS, ...b.settings }; S.workouts = []; store.mergeWorkouts(S, b.workouts); S.weightLog = b.weightLog; S.programPrefs = b.programPrefs || {}; if (b.activities) S.activities = b.activities; adoptActivities(); S.plan = null; S.seeded = true; persist();
     toast(`Restored ${b.workouts.length} workouts`); render(); t.value = ''; return;
   }
   if (t.dataset.set) {
@@ -764,6 +858,7 @@ document.addEventListener('submit', async ev => {
 });
 document.addEventListener('input', ev => {
   const t = ev.target;
+  if (t.dataset && t.dataset.actf && t.isConnected && !actFormResetting) { actForm()[t.dataset.actf] = t.value; if (ui.actErrors) delete ui.actErrors[t.dataset.actf]; return; }
   if (t.tagName !== 'TEXTAREA') return;
   if (t.dataset.note && S.active) {
     const st = S.active.exercises[+t.dataset.e] && S.active.exercises[+t.dataset.e].sets[+t.dataset.s]; if (!st) return;
@@ -825,6 +920,7 @@ function currentTheme() {
 async function boot() {
   applyTheme(currentTheme());
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => { });
+  adoptActivities();
   if (S.active) keepAwake(true);
   if (S.active && ui.tab === 'home') ui.tab = 'workout';
   render(false);
@@ -849,13 +945,15 @@ function startCloud() {
 function applyRemote(patch) {
   if (patch.workouts) S.workouts = patch.workouts;
   if (patch.weightLog) S.weightLog = patch.weightLog;
+  if (patch.activities) S.activities = patch.activities;
   if (patch.settings) { S.settings = { ...DEFAULT_SETTINGS, ...patch.settings }; applyTheme(currentTheme()); }
   if (patch.programPrefs) S.programPrefs = patch.programPrefs;
   if (!S.active) S.plan = null;
   if (S.workouts.length) S.seeded = true;
+  adoptActivities();
   store.save(S);                                             // not persist(): this came from the cloud, nothing to re-upload
   if (pickerOpen) { pendingRender = true; return; }          // re-rendering now could interrupt an open file picker
-  if (ui.tab !== 'workout' && !document.querySelector('#app input:focus, #app select:focus')) render();
+  if (ui.tab !== 'workout' && !document.querySelector('#app input:focus, #app select:focus, #app textarea:focus')) render();
 }
 function fmtWhen(isoStr) {
   if (!isoStr) return 'never';
