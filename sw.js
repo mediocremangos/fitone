@@ -1,6 +1,6 @@
 // FitMax service worker: precache the app shell, then stale-while-revalidate (works fully offline).
 // Bump VERSION when you deploy changes so installed copies refresh.
-const VERSION = 'fitmax-v6.1.0';
+const VERSION = 'fitmax-v6.1.1';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/program.js', 'js/share.js', 'js/engine.js', 'js/library.js', 'js/csv.js', 'js/store.js',
@@ -12,7 +12,7 @@ self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => Promise.all(SHELL.map(u => c.add(u).catch(() => {})))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('fitmax-') && k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', e => {
   const req = e.request;
